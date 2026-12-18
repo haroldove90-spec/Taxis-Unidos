@@ -1,10 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   Car,
   Check,
   CheckCircle2,
+  Crosshair,
   History,
+  Loader2,
   MapPin,
   MessageCircle,
   Navigation,
@@ -15,6 +17,7 @@ import {
 import { AppShell, type NavItem } from './AppShell';
 import { RideStatusTracker } from './RideStatusTracker';
 import { DEFAULT_MAP_CENTER, TaxiLiveMap } from './TaxiLiveMap';
+import { useGeolocation, type GeolocationFix } from '../hooks/useGeolocation';
 import {
   FARE_CONFIG,
   RIDE_STATUS_LABELS,
@@ -93,6 +96,7 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
   const [switchingUnit, setSwitchingUnit] = useState(false);
 
   const lastSentRef = useRef<number>(0);
+  const centeredOnceRef = useRef<boolean>(false);
 
   const myUnit = useMemo(
     () => state.units.find((u) => u.unitNumber === profile.unitNumber) ?? state.units[0],
@@ -130,42 +134,36 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
       .reduce((sum, r) => sum + r.estimatedFare, 0);
   }, [unitHistory]);
 
-  // Continuous live GPS sharing while driver is online/in service
-  useEffect(() => {
-    if (!gpsEnabled || !myUnit || myUnit.status === 'offline') return;
-    if (!('geolocation' in navigator)) {
-      setGpsNotice('Este dispositivo no cuenta con GPS. Toca el mapa para fijar tu ubicación.');
-      return;
-    }
-
-    setGpsNotice('');
-    const watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        const now = Date.now();
-        if (now - lastSentRef.current < 3000) return; // Throttle updates to every 3s
-        lastSentRef.current = now;
-        void onSendLocation(
-          profile.unitNumber,
-          pos.coords.latitude,
-          pos.coords.longitude,
-          pos.coords.heading,
-          pos.coords.accuracy
-        );
-      },
-      () => {
-        setGpsNotice('GPS no disponible. Toca cualquier punto del mapa para reportar tu ubicación.');
-      },
-      {
-        enableHighAccuracy: true,
-        maximumAge: 4000,
-        timeout: 12000,
+  const handleDriverGpsFix = useCallback(
+    (fix: GeolocationFix) => {
+      const now = Date.now();
+      const isFirstFix = lastSentRef.current === 0;
+      if (!isFirstFix && now - lastSentRef.current < 2500) {
+        return;
       }
-    );
+      lastSentRef.current = now;
+      setGpsNotice('');
+      void onSendLocation(
+        profile.unitNumber,
+        fix.lat,
+        fix.lng,
+        fix.heading,
+        fix.accuracy
+      );
 
-    return () => {
-      navigator.geolocation.clearWatch(watchId);
-    };
-  }, [gpsEnabled, myUnit?.status, profile.unitNumber, onSendLocation]);
+      if (!centeredOnceRef.current) {
+        centeredOnceRef.current = true;
+        setFocusTarget({ lat: fix.lat, lng: fix.lng });
+        setFocusNonce((n) => n + 1);
+      }
+    },
+    [profile.unitNumber, onSendLocation]
+  );
+
+  const driverGeo = useGeolocation({
+    enabled: gpsEnabled,
+    onFix: handleDriverGpsFix,
+  });
 
   const handleToggleAvailability = async () => {
     if (!myUnit || activeRide) return;
@@ -269,9 +267,9 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
       onLogout={onLogout}
     >
       {activeTab === 'panel' && (
-        <div className="flex-1 flex flex-col lg:grid lg:grid-cols-[440px_1fr] w-full min-h-[calc(100vh-3.5rem-58px)] lg:h-[calc(100vh-3.5rem)]">
-          {/* Live Map */}
-          <div className="order-1 lg:order-2 relative h-[42vh] sm:h-[48vh] lg:h-full w-full">
+        <div className="flex-1 flex flex-col lg:grid lg:grid-cols-[440px_1fr] w-full lg:h-[calc(100vh-3.5rem)]">
+          {/* Live Map (Bounded cleanly on Mobile/Tablet so it NEVER overlaps controls) */}
+          <div className="order-1 lg:order-2 relative h-[36vh] min-h-[210px] max-h-[340px] sm:h-[42vh] sm:max-h-[380px] lg:h-full lg:max-h-none w-full shrink-0 overflow-hidden">
             <TaxiLiveMap
               center={mapCenter}
               focusTarget={focusTarget}
@@ -285,14 +283,18 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
               routeStrokeColor={activeRide?.status === 'en_route' ? '#EB2026' : '#000000'}
               onMapClick={(pt) => void handleManualLocationUpdate(pt)}
               onRecenter={() => {
-                setFocusTarget(mapCenter);
+                const target =
+                  (driverGeo.position
+                    ? { lat: driverGeo.position.lat, lng: driverGeo.position.lng }
+                    : null) || mapCenter;
+                setFocusTarget(target);
                 setFocusNonce((n) => n + 1);
               }}
             />
           </div>
 
           {/* Driver Controls & Step-by-Step Workflow */}
-          <div className="order-2 lg:order-1 bg-white lg:border-r border-neutral-200 flex flex-col lg:h-full lg:overflow-y-auto">
+          <div className="order-2 lg:order-1 relative z-10 flex-1 bg-white border-t lg:border-t-0 lg:border-r border-neutral-200 flex flex-col lg:h-full lg:overflow-y-auto">
             <div className="p-4 sm:p-6 space-y-5 flex-1">
               {/* Big Availability Switch */}
               <div className="space-y-3">
@@ -330,27 +332,52 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
                 {/* Live GPS Broadcast Bar */}
                 <div className="flex items-center justify-between gap-2 text-xs text-neutral-600 px-1">
                   <span className="flex items-center gap-1.5 min-w-0 truncate">
-                    <Navigation
-                      className={`w-3.5 h-3.5 shrink-0 ${
-                        gpsEnabled ? 'text-[#EB2026]' : 'text-neutral-400'
-                      }`}
-                    />
+                    {driverGeo.status === 'locating' && !myUnit?.location ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#EB2026] shrink-0" />
+                    ) : (
+                      <Navigation
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          gpsEnabled && myUnit?.location ? 'text-[#EB2026]' : 'text-neutral-400'
+                        }`}
+                      />
+                    )}
                     <span className="truncate">
                       {myUnit?.location
-                        ? `GPS enviado (${myUnit.location.lat.toFixed(4)}, ${myUnit.location.lng.toFixed(4)})`
-                        : 'Toca el mapa o activa tu GPS para mostrar tu unidad'}
+                        ? `GPS en vivo (${myUnit.location.lat.toFixed(4)}, ${myUnit.location.lng.toFixed(4)})`
+                        : driverGeo.status === 'locating'
+                          ? 'Detectando GPS de tu unidad...'
+                          : 'Activa tu GPS o toca el mapa para ubicarte'}
                     </span>
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setGpsEnabled((v) => !v)}
-                    className="font-semibold text-black hover:text-[#EB2026] whitespace-nowrap cursor-pointer"
-                  >
-                    {gpsEnabled ? 'GPS Activo' : 'Activar GPS'}
-                  </button>
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGpsEnabled(true);
+                        lastSentRef.current = 0;
+                        centeredOnceRef.current = false;
+                        driverGeo.requestNow();
+                      }}
+                      className="inline-flex items-center gap-1 font-semibold text-[#EB2026] hover:text-[#C8191E] whitespace-nowrap cursor-pointer"
+                    >
+                      <Crosshair className="w-3.5 h-3.5" />
+                      <span>Detectar GPS</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setGpsEnabled((v) => !v)}
+                      className="font-semibold text-black hover:text-[#EB2026] whitespace-nowrap cursor-pointer"
+                    >
+                      {gpsEnabled ? 'Pausar' : 'Activar'}
+                    </button>
+                  </div>
                 </div>
 
-                {gpsNotice && <p className="text-xs text-neutral-500 px-1">{gpsNotice}</p>}
+                {(gpsNotice || driverGeo.errorMessage) && (
+                  <p className="text-xs text-[#EB2026] px-1">
+                    {gpsNotice || driverGeo.errorMessage}
+                  </p>
+                )}
               </div>
 
               {actionError && (

@@ -90,11 +90,11 @@ export const PlaceSearchInput: React.FC<PlaceSearchInputProps> = ({
 
   return (
     <div className="relative">
-      <div className="flex items-center justify-between mb-1">
-        <label htmlFor={id} className="text-xs font-semibold text-neutral-600">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mb-1.5">
+        <label htmlFor={id} className="text-xs font-semibold text-neutral-700">
           {label}
         </label>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-3">
           {onUseCurrentLocation && (
             <button
               type="button"
@@ -145,6 +145,12 @@ export const PlaceSearchInput: React.FC<PlaceSearchInputProps> = ({
           onChange={(e) => {
             onChangeText(e.target.value);
             if (!focused) setFocused(true);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && suggestions.length > 0 && suggestions[0]?.placePrediction) {
+              e.preventDefault();
+              void handleSelectSuggestion(suggestions[0]);
+            }
           }}
           placeholder={placeholder}
           autoComplete="off"

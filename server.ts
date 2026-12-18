@@ -151,6 +151,10 @@ function isValidUnitNumber(num: unknown): num is number {
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
+  app.use((_req, res, next) => {
+    res.setHeader('Permissions-Policy', 'geolocation=*');
+    next();
+  });
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws' });
@@ -567,12 +571,12 @@ async function startServer() {
 
       const formatted = data.results?.[0]?.formatted_address;
       res.json({
-        address: formatted || `Ubicación GPS (${lat.toFixed(5)}, ${lng.toFixed(5)})`,
+        address: formatted || `Mi ubicación actual (${lat.toFixed(5)}, ${lng.toFixed(5)})`,
       });
     } catch (err) {
       console.error('Reverse geocoding error:', err);
       res.json({
-        address: `Ubicación GPS (${lat.toFixed(5)}, ${lng.toFixed(5)})`,
+        address: `Mi ubicación actual (${lat.toFixed(5)}, ${lng.toFixed(5)})`,
       });
     }
   });
@@ -589,7 +593,7 @@ async function startServer() {
   } else {
     const distPath = path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));
-    app.get('/{*splat}', (_req, res) => {
+    app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

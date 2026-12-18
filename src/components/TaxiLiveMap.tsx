@@ -15,6 +15,7 @@ interface TaxiLiveMapProps {
   center: GeoPoint;
   focusTarget?: GeoPoint | null;
   focusNonce?: number;
+  userLocation?: GeoPoint | null;
   origin: GeoPoint | null;
   destination: GeoPoint | null;
   units: TaxiUnit[];
@@ -42,8 +43,8 @@ const CameraController: React.FC<{
     lastNonceRef.current = nonce;
     map.panTo(target);
     const currentZoom = map.getZoom();
-    if (currentZoom && currentZoom < 14) {
-      map.setZoom(15);
+    if (currentZoom && currentZoom < 15) {
+      map.setZoom(16);
     }
   }, [map, target, nonce]);
 
@@ -54,6 +55,7 @@ export const TaxiLiveMap: React.FC<TaxiLiveMapProps> = ({
   center,
   focusTarget,
   focusNonce = 0,
+  userLocation = null,
   origin,
   destination,
   units,
@@ -84,10 +86,10 @@ export const TaxiLiveMap: React.FC<TaxiLiveMapProps> = ({
   );
 
   return (
-    <div className="relative w-full h-full min-h-[320px] bg-neutral-100">
+    <div className="relative w-full h-full overflow-hidden bg-neutral-100">
       <GoogleMap
         defaultCenter={center}
-        defaultZoom={14}
+        defaultZoom={15}
         mapId="DEMO_MAP_ID"
         gestureHandling="greedy"
         disableDefaultUI={false}
@@ -107,6 +109,17 @@ export const TaxiLiveMap: React.FC<TaxiLiveMapProps> = ({
           strokeColor={routeStrokeColor}
           onRouteCalculated={onRouteCalculated}
         />
+
+        {/* Live Passenger GPS Blue Dot */}
+        {userLocation && (
+          <AdvancedMarker position={userLocation} title="Tu ubicación actual" zIndex={25}>
+            <div className="relative flex items-center justify-center">
+              <div className="w-9 h-9 rounded-full bg-blue-500/20 flex items-center justify-center">
+                <div className="w-4 h-4 rounded-full bg-blue-600 border-[2.5px] border-white shadow-md" />
+              </div>
+            </div>
+          </AdvancedMarker>
+        )}
 
         {/* Passenger Origin Marker */}
         {origin && (

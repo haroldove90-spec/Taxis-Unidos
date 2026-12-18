@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Car,
   CheckCircle2,
   Clock,
   History,
+  Loader2,
   MapPin,
   MessageCircle,
   Navigation,
@@ -16,6 +17,7 @@ import { PlaceSearchInput } from './PlaceSearchInput';
 import { RideStatusTracker } from './RideStatusTracker';
 import { DEFAULT_MAP_CENTER, TaxiLiveMap } from './TaxiLiveMap';
 import type { RouteMetrics } from './RouteLayer';
+import { useGeolocation, type GeolocationFix } from '../hooks/useGeolocation';
 import {
   calculateFixedFare,
   FARE_CONFIG,
@@ -139,6 +141,10 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
     return calculateFixedFare(routeMetrics.distanceKm, routeMetrics.durationMin);
   }, [routeMetrics]);
 
+  const userEditedOriginRef = useRef(false);
+  const autoFilledOriginRef = useRef(false);
+  const pendingManualLocateRef = useRef(false);
+
   // Reverse geocode via server proxy to avoid CORS CF1
   const reverseGeocode = useCallback(async (lat: number, lng: number): Promise<string> => {
     try {
@@ -147,57 +153,62 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
         window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
       }
       const data = (await res.json()) as { address?: string };
-      return data.address || `Ubicación (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+      return data.address || `Mi ubicación actual (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
     } catch {
-      return `Ubicación (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+      return `Mi ubicación actual (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
     }
   }, []);
+
+  const applyOriginFromCoords = useCallback(
+    async (lat: number, lng: number) => {
+      setLocating(true);
+      setOriginPlace({
+        address: 'Mi ubicación actual',
+        lat,
+        lng,
+      });
+      setMapCenter({ lat, lng });
+      setFocusTarget({ lat, lng });
+      setFocusNonce((n) => n + 1);
+      const address = await reverseGeocode(lat, lng);
+      setOriginPlace({ address, lat, lng });
+      setOriginText(address);
+      setLocating(false);
+    },
+    [reverseGeocode]
+  );
+
+  const handlePassengerGpsFix = useCallback(
+    (fix: GeolocationFix) => {
+      setMapCenter({ lat: fix.lat, lng: fix.lng });
+
+      // Auto-populate Origin on the very first GPS fix or when user tapped "Usar mi ubicación actual"
+      if (
+        pendingManualLocateRef.current ||
+        (!autoFilledOriginRef.current && !userEditedOriginRef.current)
+      ) {
+        autoFilledOriginRef.current = true;
+        pendingManualLocateRef.current = false;
+        void applyOriginFromCoords(fix.lat, fix.lng);
+      }
+    },
+    [applyOriginFromCoords]
+  );
+
+  const geo = useGeolocation({
+    enabled: true,
+    onFix: handlePassengerGpsFix,
+  });
 
   const handleUseCurrentLocation = useCallback(() => {
-    if (!('geolocation' in navigator)) {
-      setRequestError('Tu dispositivo no soporta geolocalización. Escribe tu dirección o márcala en el mapa.');
-      return;
-    }
-    setLocating(true);
     setRequestError('');
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        const address = await reverseGeocode(lat, lng);
-        setOriginPlace({ address, lat, lng });
-        setOriginText(address);
-        setMapCenter({ lat, lng });
-        setFocusTarget({ lat, lng });
-        setFocusNonce((n) => n + 1);
-        setLocating(false);
-      },
-      () => {
-        setLocating(false);
-        setRequestError(
-          'No se pudo obtener tu GPS automáticamente. Permite la ubicación o marca tu origen en el mapa.'
-        );
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
-  }, [reverseGeocode]);
-
-  // Center map near user once on mount if geolocation is available
-  useEffect(() => {
-    if (!('geolocation' in navigator)) return;
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const pt = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        setMapCenter(pt);
-        setFocusTarget(pt);
-        setFocusNonce((n) => n + 1);
-      },
-      () => {
-        // Silently stay on default map center
-      },
-      { maximumAge: 60000, timeout: 6000 }
-    );
-  }, []);
+    userEditedOriginRef.current = false;
+    pendingManualLocateRef.current = true;
+    if (geo.position) {
+      void applyOriginFromCoords(geo.position.lat, geo.position.lng);
+    }
+    geo.requestNow();
+  }, [geo, applyOriginFromCoords]);
 
   const handleMapClick = useCallback(
     async (point: GeoPoint) => {
@@ -206,6 +217,7 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
       setPickingMode(null);
       const address = await reverseGeocode(point.lat, point.lng);
       if (mode === 'origin') {
+        userEditedOriginRef.current = true;
         setOriginPlace({ address, lat: point.lat, lng: point.lng });
         setOriginText(address);
       } else {
@@ -316,13 +328,16 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
       onLogout={onLogout}
     >
       {activeTab === 'ride' && (
-        <div className="flex-1 flex flex-col lg:grid lg:grid-cols-[430px_1fr] w-full min-h-[calc(100vh-3.5rem-58px)] lg:h-[calc(100vh-3.5rem)]">
-          {/* Map Area (Top on Mobile/Tablet, Right Full-Height on Desktop) */}
-          <div className="order-1 lg:order-2 relative h-[44vh] sm:h-[50vh] lg:h-full w-full">
+        <div className="flex-1 flex flex-col lg:grid lg:grid-cols-[430px_1fr] w-full lg:h-[calc(100vh-3.5rem)]">
+          {/* Map Area (Bounded cleanly on Mobile/Tablet so it NEVER overlaps content below) */}
+          <div className="order-1 lg:order-2 relative h-[36vh] min-h-[210px] max-h-[340px] sm:h-[42vh] sm:max-h-[380px] lg:h-full lg:max-h-none w-full shrink-0 overflow-hidden">
             <TaxiLiveMap
               center={mapCenter}
               focusTarget={focusTarget}
               focusNonce={focusNonce}
+              userLocation={
+                geo.position ? { lat: geo.position.lat, lng: geo.position.lng } : null
+              }
               origin={mapOrigin}
               destination={mapDest}
               units={state.units}
@@ -342,6 +357,7 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
               onRecenter={() => {
                 const target =
                   assignedUnit?.location ||
+                  (geo.position ? { lat: geo.position.lat, lng: geo.position.lng } : null) ||
                   mapOrigin ||
                   mapCenter;
                 setFocusTarget({ lat: target.lat, lng: target.lng });
@@ -350,8 +366,8 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
             />
           </div>
 
-          {/* Control Panel (Bottom Sheet feel on Mobile, Left Panel on Desktop) */}
-          <div className="order-2 lg:order-1 bg-white lg:border-r border-neutral-200 flex flex-col lg:h-full lg:overflow-y-auto">
+          {/* Control Panel (Below map on Mobile/Tablet, Left Full-Height Sidebar on Desktop) */}
+          <div className="order-2 lg:order-1 relative z-10 flex-1 bg-white border-t lg:border-t-0 lg:border-r border-neutral-200 flex flex-col lg:h-full lg:overflow-y-auto">
             <div className="p-4 sm:p-6 space-y-5 flex-1">
               {!activeRide ? (
                 <>
@@ -364,15 +380,40 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
                         ? `${availableUnitsCount} ${availableUnitsCount === 1 ? 'unidad disponible' : 'unidades disponibles'} de 6 en servicio`
                         : '6 unidades en flota · Solicita tu viaje o pide por WhatsApp'}
                     </p>
+
+                    {(geo.status === 'locating' || locating) && !originPlace && (
+                      <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-neutral-600">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#EB2026]" />
+                        <span>Detectando tu ubicación actual por GPS...</span>
+                      </p>
+                    )}
+
+                    {geo.errorMessage && !originPlace && (
+                      <div className="mt-2 flex items-center justify-between gap-2 text-xs text-[#EB2026]">
+                        <span>{geo.errorMessage}</span>
+                        <button
+                          type="button"
+                          onClick={handleUseCurrentLocation}
+                          className="font-bold underline whitespace-nowrap cursor-pointer"
+                        >
+                          Reintentar
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   <div className="space-y-3.5">
                     <PlaceSearchInput
                       id="ride-origin"
                       label="Origen"
-                      placeholder="Escribe tu dirección o referencia"
+                      placeholder={
+                        geo.status === 'locating' || locating
+                          ? 'Detectando tu ubicación GPS...'
+                          : 'Escribe tu dirección o referencia'
+                      }
                       value={originText}
                       onChangeText={(txt) => {
+                        userEditedOriginRef.current = true;
                         setOriginText(txt);
                         if (!txt.trim()) {
                           setOriginPlace(null);
@@ -380,12 +421,13 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
                         }
                       }}
                       onSelectPlace={(place) => {
+                        userEditedOriginRef.current = true;
                         setOriginPlace(place);
                         setFocusTarget({ lat: place.lat, lng: place.lng });
                         setFocusNonce((n) => n + 1);
                       }}
                       onUseCurrentLocation={handleUseCurrentLocation}
-                      locating={locating}
+                      locating={locating || geo.status === 'locating'}
                       onPickOnMap={() =>
                         setPickingMode((m) => (m === 'origin' ? null : 'origin'))
                       }
