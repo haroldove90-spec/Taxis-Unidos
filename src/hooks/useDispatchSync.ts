@@ -178,7 +178,7 @@ export function useDispatchSync() {
         };
 
         ws.onerror = () => {
-          ws.close();
+          // Browser will automatically emit onclose after onerror
         };
       } catch {
         setIsConnected(false);
