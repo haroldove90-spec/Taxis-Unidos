@@ -1,0 +1,843 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Car,
+  CheckCircle2,
+  Clock,
+  History,
+  MapPin,
+  MessageCircle,
+  Navigation,
+  Phone,
+  User,
+  XCircle,
+} from 'lucide-react';
+import { AppShell, type NavItem } from './AppShell';
+import { PlaceSearchInput } from './PlaceSearchInput';
+import { RideStatusTracker } from './RideStatusTracker';
+import { DEFAULT_MAP_CENTER, TaxiLiveMap } from './TaxiLiveMap';
+import type { RouteMetrics } from './RouteLayer';
+import {
+  calculateFixedFare,
+  FARE_CONFIG,
+  RIDE_STATUS_LABELS,
+  type DispatchState,
+  type GeoPoint,
+  type PassengerProfile,
+  type PlaceLocation,
+  type Ride,
+} from '../types';
+
+const DEFAULT_DISPATCH_WA =
+  (import.meta.env.VITE_DISPATCH_WHATSAPP as string | undefined) || '5215500000000';
+
+interface PassengerWorkspaceProps {
+  profile: PassengerProfile;
+  state: DispatchState;
+  onUpdateProfile: (next: PassengerProfile) => void;
+  onCreateRide: (payload: {
+    passengerId: string;
+    passengerName: string;
+    passengerPhone: string;
+    origin: PlaceLocation;
+    destination: PlaceLocation;
+    distanceKm: number;
+    durationMin: number;
+    estimatedFare: number;
+  }) => Promise<Ride>;
+  onCancelRide: (rideId: string) => Promise<Ride>;
+  onLogout: () => void;
+}
+
+function formatCleanPhone(phone: string): string {
+  return phone.replace(/[^\d]/g, '');
+}
+
+function formatTime(ts: number): string {
+  return new Date(ts).toLocaleString('es-MX', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
+  profile,
+  state,
+  onUpdateProfile,
+  onCreateRide,
+  onCancelRide,
+  onLogout,
+}) => {
+  const [activeTab, setActiveTab] = useState<'ride' | 'history' | 'whatsapp' | 'profile'>('ride');
+
+  // Origin & Destination state
+  const [originText, setOriginText] = useState('');
+  const [originPlace, setOriginPlace] = useState<PlaceLocation | null>(null);
+  const [destText, setDestText] = useState('');
+  const [destPlace, setDestPlace] = useState<PlaceLocation | null>(null);
+
+  const [pickingMode, setPickingMode] = useState<'origin' | 'destination' | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [mapCenter, setMapCenter] = useState<GeoPoint>(DEFAULT_MAP_CENTER);
+  const [focusTarget, setFocusTarget] = useState<GeoPoint | null>(null);
+  const [focusNonce, setFocusNonce] = useState(0);
+
+  // Route & fixed fare state
+  const [routeMetrics, setRouteMetrics] = useState<RouteMetrics | null>(null);
+  const [requestError, setRequestError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [dismissedCompletedRideId, setDismissedCompletedRideId] = useState<string | null>(null);
+
+  // Profile editor state
+  const [editName, setEditName] = useState(profile.name);
+  const [editPhone, setEditPhone] = useState(profile.phone);
+  const [profileSaved, setProfileSaved] = useState(false);
+
+  // WhatsApp central dispatch number (editable by user)
+  const [dispatchWa, setDispatchWa] = useState(() => {
+    return localStorage.getItem('taxis_unidos_wa_number') || DEFAULT_DISPATCH_WA;
+  });
+
+  const myRides = useMemo(
+    () => state.rides.filter((r) => r.passengerId === profile.id),
+    [state.rides, profile.id]
+  );
+
+  const activeRide = useMemo(() => {
+    const inProgress = myRides.find((r) =>
+      ['searching', 'en_route', 'arrived', 'in_progress'].includes(r.status)
+    );
+    if (inProgress) return inProgress;
+
+    const latestCompleted = myRides[0];
+    if (
+      latestCompleted &&
+      latestCompleted.status === 'completed' &&
+      latestCompleted.id !== dismissedCompletedRideId &&
+      latestCompleted.completedAt &&
+      Date.now() - latestCompleted.completedAt < 1000 * 60 * 15
+    ) {
+      return latestCompleted;
+    }
+    return null;
+  }, [myRides, dismissedCompletedRideId]);
+
+  const assignedUnit = useMemo(() => {
+    if (!activeRide?.assignedUnitNumber) return null;
+    return state.units.find((u) => u.unitNumber === activeRide.assignedUnitNumber) ?? null;
+  }, [activeRide, state.units]);
+
+  const availableUnitsCount = useMemo(
+    () => state.units.filter((u) => u.status === 'available').length,
+    [state.units]
+  );
+
+  const estimatedFare = useMemo(() => {
+    if (!routeMetrics) return null;
+    return calculateFixedFare(routeMetrics.distanceKm, routeMetrics.durationMin);
+  }, [routeMetrics]);
+
+  // Reverse geocode via server proxy to avoid CORS CF1
+  const reverseGeocode = useCallback(async (lat: number, lng: number): Promise<string> => {
+    try {
+      const res = await fetch(`/api/reverse-geocode?lat=${lat}&lng=${lng}`);
+      if (res.status === 429) {
+        window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+      }
+      const data = (await res.json()) as { address?: string };
+      return data.address || `Ubicación (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+    } catch {
+      return `Ubicación (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+    }
+  }, []);
+
+  const handleUseCurrentLocation = useCallback(() => {
+    if (!('geolocation' in navigator)) {
+      setRequestError('Tu dispositivo no soporta geolocalización. Escribe tu dirección o márcala en el mapa.');
+      return;
+    }
+    setLocating(true);
+    setRequestError('');
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const address = await reverseGeocode(lat, lng);
+        setOriginPlace({ address, lat, lng });
+        setOriginText(address);
+        setMapCenter({ lat, lng });
+        setFocusTarget({ lat, lng });
+        setFocusNonce((n) => n + 1);
+        setLocating(false);
+      },
+      () => {
+        setLocating(false);
+        setRequestError(
+          'No se pudo obtener tu GPS automáticamente. Permite la ubicación o marca tu origen en el mapa.'
+        );
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  }, [reverseGeocode]);
+
+  // Center map near user once on mount if geolocation is available
+  useEffect(() => {
+    if (!('geolocation' in navigator)) return;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const pt = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        setMapCenter(pt);
+        setFocusTarget(pt);
+        setFocusNonce((n) => n + 1);
+      },
+      () => {
+        // Silently stay on default map center
+      },
+      { maximumAge: 60000, timeout: 6000 }
+    );
+  }, []);
+
+  const handleMapClick = useCallback(
+    async (point: GeoPoint) => {
+      if (!pickingMode) return;
+      const mode = pickingMode;
+      setPickingMode(null);
+      const address = await reverseGeocode(point.lat, point.lng);
+      if (mode === 'origin') {
+        setOriginPlace({ address, lat: point.lat, lng: point.lng });
+        setOriginText(address);
+      } else {
+        setDestPlace({ address, lat: point.lat, lng: point.lng });
+        setDestText(address);
+      }
+      setFocusTarget(point);
+      setFocusNonce((n) => n + 1);
+    },
+    [pickingMode, reverseGeocode]
+  );
+
+  const handleConfirmRide = async () => {
+    if (!originPlace || !destPlace) {
+      setRequestError('Selecciona tanto el origen como el destino para calcular tu tarifa fija.');
+      return;
+    }
+    const distanceKm = routeMetrics?.distanceKm ?? 2.5;
+    const durationMin = routeMetrics?.durationMin ?? 8;
+    const fare = estimatedFare ?? calculateFixedFare(distanceKm, durationMin);
+
+    setSubmitting(true);
+    setRequestError('');
+    try {
+      await onCreateRide({
+        passengerId: profile.id,
+        passengerName: profile.name,
+        passengerPhone: profile.phone,
+        origin: {
+          ...originPlace,
+          address: originText.trim() || originPlace.address,
+        },
+        destination: {
+          ...destPlace,
+          address: destText.trim() || destPlace.address,
+        },
+        distanceKm,
+        durationMin,
+        estimatedFare: fare,
+      });
+    } catch (err) {
+      setRequestError(err instanceof Error ? err.message : 'No se pudo solicitar el taxi.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCancelActiveRide = async () => {
+    if (!activeRide) return;
+    setCancelling(true);
+    setRequestError('');
+    try {
+      await onCancelRide(activeRide.id);
+    } catch (err) {
+      setRequestError(err instanceof Error ? err.message : 'No se pudo cancelar el viaje.');
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  const whatsappMessage = useMemo(() => {
+    const lines = [
+      'Hola Taxis Unidos, deseo solicitar un taxi:',
+      `• Pasajero: ${profile.name} (${profile.phone})`,
+      `• Origen: ${originText.trim() || 'Por confirmar'}`,
+      `• Destino: ${destText.trim() || 'Por confirmar'}`,
+    ];
+    if (estimatedFare && routeMetrics) {
+      lines.push(
+        `• Tarifa estimada: $${estimatedFare} ${FARE_CONFIG.currency} (${routeMetrics.distanceKm} km · ${routeMetrics.durationMin} min)`
+      );
+    }
+    return lines.join('\n');
+  }, [profile.name, profile.phone, originText, destText, estimatedFare, routeMetrics]);
+
+  const whatsappUrl = `https://wa.me/${formatCleanPhone(dispatchWa)}?text=${encodeURIComponent(
+    whatsappMessage
+  )}`;
+
+  const navItems: NavItem[] = [
+    { id: 'ride', label: 'Pedir Taxi', icon: Navigation },
+    { id: 'history', label: 'Mis Viajes', icon: History },
+    { id: 'whatsapp', label: 'WhatsApp', icon: MessageCircle },
+    { id: 'profile', label: 'Perfil', icon: User },
+  ];
+
+  // Determine which route to draw on the map
+  const mapOrigin = activeRide ? activeRide.origin : originPlace;
+  const mapDest = activeRide ? activeRide.destination : destPlace;
+
+  // When driver is en_route, draw route from driver's live GPS to passenger origin; otherwise draw origin -> destination
+  const liveRouteOrigin =
+    activeRide && activeRide.status === 'en_route' && assignedUnit?.location
+      ? { lat: assignedUnit.location.lat, lng: assignedUnit.location.lng }
+      : mapOrigin;
+  const liveRouteDestination =
+    activeRide && activeRide.status === 'en_route' && assignedUnit?.location
+      ? activeRide.origin
+      : mapDest;
+
+  return (
+    <AppShell
+      roleLabel="Cliente"
+      userSubtitle={profile.name}
+      navItems={navItems}
+      activeTab={activeTab}
+      onSelectTab={(id) => setActiveTab(id as typeof activeTab)}
+      onLogout={onLogout}
+    >
+      {activeTab === 'ride' && (
+        <div className="flex-1 flex flex-col lg:grid lg:grid-cols-[430px_1fr] w-full min-h-[calc(100vh-3.5rem-58px)] lg:h-[calc(100vh-3.5rem)]">
+          {/* Map Area (Top on Mobile/Tablet, Right Full-Height on Desktop) */}
+          <div className="order-1 lg:order-2 relative h-[44vh] sm:h-[50vh] lg:h-full w-full">
+            <TaxiLiveMap
+              center={mapCenter}
+              focusTarget={focusTarget}
+              focusNonce={focusNonce}
+              origin={mapOrigin}
+              destination={mapDest}
+              units={state.units}
+              highlightedUnitNumber={activeRide?.assignedUnitNumber ?? null}
+              routeOrigin={liveRouteOrigin}
+              routeDestination={liveRouteDestination}
+              routeStrokeColor={activeRide?.status === 'en_route' ? '#EB2026' : '#000000'}
+              onRouteCalculated={!activeRide ? setRouteMetrics : undefined}
+              onMapClick={(pt) => void handleMapClick(pt)}
+              pickingHint={
+                pickingMode === 'origin'
+                  ? 'Toca el mapa para fijar tu punto de Origen'
+                  : pickingMode === 'destination'
+                    ? 'Toca el mapa para fijar tu Destino'
+                    : null
+              }
+              onRecenter={() => {
+                const target =
+                  assignedUnit?.location ||
+                  mapOrigin ||
+                  mapCenter;
+                setFocusTarget({ lat: target.lat, lng: target.lng });
+                setFocusNonce((n) => n + 1);
+              }}
+            />
+          </div>
+
+          {/* Control Panel (Bottom Sheet feel on Mobile, Left Panel on Desktop) */}
+          <div className="order-2 lg:order-1 bg-white lg:border-r border-neutral-200 flex flex-col lg:h-full lg:overflow-y-auto">
+            <div className="p-4 sm:p-6 space-y-5 flex-1">
+              {!activeRide ? (
+                <>
+                  <div>
+                    <h1 className="text-xl sm:text-2xl font-extrabold text-black tracking-tight">
+                      ¿A dónde vamos hoy?
+                    </h1>
+                    <p className="mt-1 text-xs sm:text-sm text-neutral-500">
+                      {availableUnitsCount > 0
+                        ? `${availableUnitsCount} ${availableUnitsCount === 1 ? 'unidad disponible' : 'unidades disponibles'} de 6 en servicio`
+                        : '6 unidades en flota · Solicita tu viaje o pide por WhatsApp'}
+                    </p>
+                  </div>
+
+                  <div className="space-y-3.5">
+                    <PlaceSearchInput
+                      id="ride-origin"
+                      label="Origen"
+                      placeholder="Escribe tu dirección o referencia"
+                      value={originText}
+                      onChangeText={(txt) => {
+                        setOriginText(txt);
+                        if (!txt.trim()) {
+                          setOriginPlace(null);
+                          setRouteMetrics(null);
+                        }
+                      }}
+                      onSelectPlace={(place) => {
+                        setOriginPlace(place);
+                        setFocusTarget({ lat: place.lat, lng: place.lng });
+                        setFocusNonce((n) => n + 1);
+                      }}
+                      onUseCurrentLocation={handleUseCurrentLocation}
+                      locating={locating}
+                      onPickOnMap={() =>
+                        setPickingMode((m) => (m === 'origin' ? null : 'origin'))
+                      }
+                      isPickingOnMap={pickingMode === 'origin'}
+                      biasCenter={mapCenter}
+                      dotColor="black"
+                    />
+
+                    <PlaceSearchInput
+                      id="ride-destination"
+                      label="Destino"
+                      placeholder="¿Cuál es tu destino?"
+                      value={destText}
+                      onChangeText={(txt) => {
+                        setDestText(txt);
+                        if (!txt.trim()) {
+                          setDestPlace(null);
+                          setRouteMetrics(null);
+                        }
+                      }}
+                      onSelectPlace={(place) => {
+                        setDestPlace(place);
+                        setFocusTarget({ lat: place.lat, lng: place.lng });
+                        setFocusNonce((n) => n + 1);
+                      }}
+                      onPickOnMap={() =>
+                        setPickingMode((m) => (m === 'destination' ? null : 'destination'))
+                      }
+                      isPickingOnMap={pickingMode === 'destination'}
+                      biasCenter={originPlace || mapCenter}
+                      dotColor="red"
+                    />
+                  </div>
+
+                  {/* Automatic Fixed Fare Estimate */}
+                  {originPlace && destPlace && estimatedFare !== null && routeMetrics && (
+                    <div className="rounded-2xl border border-neutral-200 bg-[#F7F7F8] p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-4">
+                        <div className="flex items-center gap-3">
+                          <div className="w-11 h-11 rounded-xl bg-black text-white flex items-center justify-center shrink-0">
+                            <Car className="w-5 h-5" />
+                          </div>
+                          <div>
+                            <p className="text-sm font-bold text-black">Taxis Unidos Estándar</p>
+                            <p className="text-xs text-neutral-600 font-mono tabular-nums">
+                              {routeMetrics.distanceKm} km · {routeMetrics.durationMin} min aprox.
+                            </p>
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <p className="text-xs text-neutral-500">Tarifa fija</p>
+                          <p className="font-mono text-2xl font-bold text-black tabular-nums">
+                            ${estimatedFare}
+                            <span className="text-xs font-sans font-semibold text-neutral-500 ml-1">
+                              {FARE_CONFIG.currency}
+                            </span>
+                          </p>
+                        </div>
+                      </div>
+                      <div className="pt-2 border-t border-neutral-200 flex items-center justify-between text-xs text-neutral-500">
+                        <span>Pago en efectivo al finalizar</span>
+                        <span className="font-mono tabular-nums">
+                          Base ${FARE_CONFIG.baseFare} · ${FARE_CONFIG.perKm}/km · ${FARE_CONFIG.perMin}/min
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {requestError && (
+                    <p role="alert" className="text-sm font-medium text-[#EB2026]">
+                      {requestError}
+                    </p>
+                  )}
+
+                  <div className="space-y-2.5 pt-1">
+                    <button
+                      type="button"
+                      disabled={submitting || !originPlace || !destPlace}
+                      onClick={() => void handleConfirmRide()}
+                      className="w-full min-h-[52px] rounded-xl bg-[#EB2026] hover:bg-[#C8191E] disabled:bg-neutral-300 disabled:text-neutral-500 active:scale-[0.99] text-white font-bold text-base transition-all cursor-pointer"
+                    >
+                      {submitting
+                        ? 'Solicitando taxi...'
+                        : estimatedFare
+                          ? `Confirmar y Pedir Taxi · $${estimatedFare} ${FARE_CONFIG.currency}`
+                          : 'Selecciona origen y destino'}
+                    </button>
+
+                    <a
+                      href={whatsappUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full min-h-[48px] rounded-xl border border-black bg-white hover:bg-neutral-100 text-black font-semibold text-sm flex items-center justify-center gap-2 transition-colors"
+                    >
+                      <MessageCircle className="w-4 h-4 text-[#EB2026]" />
+                      <span>Pedir taxi por WhatsApp</span>
+                    </a>
+                  </div>
+                </>
+              ) : (
+                /* Active Trip Tracking View */
+                <div className="space-y-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h1 className="text-xl font-extrabold text-black">
+                        {activeRide.status === 'searching' && 'Buscando tu taxi...'}
+                        {activeRide.status === 'en_route' &&
+                          `Unidad ${activeRide.assignedUnitNumber} en camino`}
+                        {activeRide.status === 'arrived' &&
+                          `Unidad ${activeRide.assignedUnitNumber} llegó a tu ubicación`}
+                        {activeRide.status === 'in_progress' && 'Viaje en curso'}
+                        {activeRide.status === 'completed' && 'Viaje finalizado'}
+                      </h1>
+                      <p className="text-xs text-neutral-500 font-mono tabular-nums mt-0.5">
+                        {activeRide.distanceKm} km · {activeRide.durationMin} min · Tarifa fija $
+                        {activeRide.estimatedFare} {FARE_CONFIG.currency}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* 5-Step Status Bar */}
+                  <RideStatusTracker status={activeRide.status} />
+
+                  {/* Assigned Unit & Driver Card */}
+                  {activeRide.assignedUnitNumber ? (
+                    <div className="rounded-2xl border border-neutral-200 bg-[#F7F7F8] p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-12 h-12 rounded-xl bg-[#EB2026] text-white flex flex-col items-center justify-center shrink-0 font-mono font-bold tabular-nums">
+                            <span className="text-[10px] leading-none font-sans">UNIDAD</span>
+                            <span className="text-lg leading-tight">
+                              {activeRide.assignedUnitNumber}
+                            </span>
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-base font-bold text-black truncate">
+                              {activeRide.driverName || 'Chofer asignado'}
+                            </p>
+                            <p className="text-xs text-neutral-600">
+                              Unidad {activeRide.assignedUnitNumber} de 6 · Placa{' '}
+                              <span className="font-mono font-semibold text-black">
+                                {assignedUnit?.plate || `TU-${activeRide.assignedUnitNumber}0${activeRide.assignedUnitNumber}`}
+                              </span>
+                            </p>
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <span className="font-mono text-xl font-bold text-black tabular-nums">
+                            ${activeRide.estimatedFare}
+                          </span>
+                          <span className="block text-[11px] text-neutral-500">Efectivo</span>
+                        </div>
+                      </div>
+
+                      {assignedUnit?.location ? (
+                        <p className="text-xs text-neutral-600 flex items-center gap-1.5">
+                          <Navigation className="w-3.5 h-3.5 text-[#EB2026]" />
+                          <span>Rastreo GPS de la unidad activo en el mapa</span>
+                        </p>
+                      ) : (
+                        <p className="text-xs text-neutral-500">
+                          Esperando señal GPS en vivo de la Unidad {activeRide.assignedUnitNumber}...
+                        </p>
+                      )}
+
+                      {activeRide.driverPhone && (
+                        <div className="grid grid-cols-2 gap-2 pt-1">
+                          <a
+                            href={`https://wa.me/${formatCleanPhone(activeRide.driverPhone)}?text=${encodeURIComponent(
+                              `Hola ${activeRide.driverName}, soy ${profile.name}, tu pasajero de Taxis Unidos.`
+                            )}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="min-h-[44px] rounded-xl bg-black text-white text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-neutral-800 transition-colors"
+                          >
+                            <MessageCircle className="w-4 h-4" />
+                            <span>WhatsApp</span>
+                          </a>
+                          <a
+                            href={`tel:${formatCleanPhone(activeRide.driverPhone)}`}
+                            className="min-h-[44px] rounded-xl border border-neutral-300 bg-white text-black text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-neutral-50 transition-colors"
+                          >
+                            <Phone className="w-4 h-4" />
+                            <span>Llamar</span>
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="rounded-2xl border border-neutral-200 bg-[#F7F7F8] p-4 flex items-center gap-3">
+                      <Clock className="w-5 h-5 text-[#EB2026] shrink-0" />
+                      <p className="text-sm text-neutral-700">
+                        Notificando a las unidades disponibles de Grupo Taxis Unidos...
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Trip Route Summary */}
+                  <div className="space-y-3 border-t border-neutral-200 pt-4">
+                    <div className="flex items-start gap-3">
+                      <span className="w-2.5 h-2.5 rounded-full bg-black mt-1.5 shrink-0" />
+                      <div className="min-w-0">
+                        <span className="text-xs text-neutral-500 block">Origen</span>
+                        <p className="text-sm font-medium text-black leading-snug">
+                          {activeRide.origin.address}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-start gap-3">
+                      <span className="w-2.5 h-2.5 rounded-xs bg-[#EB2026] mt-1.5 shrink-0" />
+                      <div className="min-w-0">
+                        <span className="text-xs text-neutral-500 block">Destino</span>
+                        <p className="text-sm font-medium text-black leading-snug">
+                          {activeRide.destination.address}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {requestError && (
+                    <p role="alert" className="text-sm font-medium text-[#EB2026]">
+                      {requestError}
+                    </p>
+                  )}
+
+                  {/* Cancel Before Boarding OR Completed CTA */}
+                  {['searching', 'en_route', 'arrived'].includes(activeRide.status) && (
+                    <button
+                      type="button"
+                      disabled={cancelling}
+                      onClick={() => void handleCancelActiveRide()}
+                      className="w-full min-h-[48px] rounded-xl border border-[#EB2026] text-[#EB2026] hover:bg-[#EB2026]/5 font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <XCircle className="w-4 h-4" />
+                      <span>{cancelling ? 'Cancelando...' : 'Cancelar viaje'}</span>
+                    </button>
+                  )}
+
+                  {activeRide.status === 'completed' && (
+                    <div className="rounded-2xl bg-black text-white p-5 space-y-3">
+                      <div className="flex items-center gap-2 text-sm font-semibold">
+                        <CheckCircle2 className="w-5 h-5 text-[#EB2026]" />
+                        <span>Llegaste a tu destino</span>
+                      </div>
+                      <div className="flex items-baseline justify-between">
+                        <span className="text-sm text-neutral-300">Total a pagar en efectivo</span>
+                        <span className="font-mono text-2xl font-bold tabular-nums">
+                          ${activeRide.estimatedFare} {FARE_CONFIG.currency}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDismissedCompletedRideId(activeRide.id);
+                          setOriginText('');
+                          setOriginPlace(null);
+                          setDestText('');
+                          setDestPlace(null);
+                          setRouteMetrics(null);
+                        }}
+                        className="w-full min-h-[48px] rounded-xl bg-[#EB2026] hover:bg-[#C8191E] text-white font-bold text-sm transition-colors cursor-pointer"
+                      >
+                        Pedir nuevo viaje
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'history' && (
+        <div className="w-full max-w-5xl mx-auto p-4 sm:p-6 space-y-5">
+          <div>
+            <h1 className="text-2xl font-extrabold text-black">Mis Viajes</h1>
+            <p className="text-sm text-neutral-500 mt-0.5">
+              Historial de viajes solicitados con Taxis Unidos
+            </p>
+          </div>
+
+          {myRides.length === 0 ? (
+            <div className="rounded-2xl bg-white border border-neutral-200 p-8 text-center space-y-3">
+              <MapPin className="w-8 h-8 text-neutral-400 mx-auto" />
+              <p className="text-base font-semibold text-black">Aún no tienes viajes registrados</p>
+              <button
+                type="button"
+                onClick={() => setActiveTab('ride')}
+                className="inline-flex items-center justify-center min-h-[44px] px-5 rounded-xl bg-[#EB2026] text-white font-semibold text-sm hover:bg-[#C8191E] cursor-pointer"
+              >
+                Solicitar mi primer taxi
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {myRides.map((ride) => (
+                <article
+                  key={ride.id}
+                  className="rounded-2xl bg-white border border-neutral-200 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                >
+                  <div className="space-y-2 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-500">
+                      <span className="font-bold text-black">
+                        {RIDE_STATUS_LABELS[ride.status]}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{formatTime(ride.createdAt)}</span>
+                      {ride.assignedUnitNumber && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono font-semibold text-black">
+                            Unidad {ride.assignedUnitNumber} ({ride.driverName})
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    <p className="text-sm font-semibold text-black truncate">
+                      De: {ride.origin.address}
+                    </p>
+                    <p className="text-sm text-neutral-700 truncate">
+                      A: {ride.destination.address}
+                    </p>
+                  </div>
+
+                  <div className="sm:text-right shrink-0 flex sm:flex-col items-baseline justify-between border-t sm:border-t-0 pt-3 sm:pt-0 border-neutral-100">
+                    <span className="font-mono text-xl font-bold text-black tabular-nums">
+                      ${ride.estimatedFare} {FARE_CONFIG.currency}
+                    </span>
+                    <span className="font-mono text-xs text-neutral-500 tabular-nums">
+                      {ride.distanceKm} km · {ride.durationMin} min
+                    </span>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'whatsapp' && (
+        <div className="w-full max-w-2xl mx-auto p-4 sm:p-6 space-y-5">
+          <div>
+            <h1 className="text-2xl font-extrabold text-black">Pedir Taxi por WhatsApp</h1>
+            <p className="text-sm text-neutral-500 mt-0.5">
+              Envía tu ubicación y destino directamente a la central de Taxis Unidos.
+            </p>
+          </div>
+
+          <div className="rounded-2xl bg-white border border-neutral-200 p-5 space-y-4">
+            <div>
+              <label htmlFor="wa-dispatch" className="block text-sm font-semibold text-black mb-1.5">
+                Número de WhatsApp de la Base (con código de país)
+              </label>
+              <input
+                id="wa-dispatch"
+                type="tel"
+                value={dispatchWa}
+                onChange={(e) => {
+                  setDispatchWa(e.target.value);
+                  localStorage.setItem('taxis_unidos_wa_number', e.target.value);
+                }}
+                className="w-full min-h-[48px] px-4 rounded-xl border border-neutral-300 font-mono text-base text-black focus:outline-none focus:border-black"
+              />
+            </div>
+
+            <div>
+              <span className="block text-sm font-semibold text-black mb-1.5">
+                Vista previa del mensaje
+              </span>
+              <pre className="whitespace-pre-wrap rounded-xl bg-[#F7F7F8] border border-neutral-200 p-4 text-sm text-neutral-800 font-sans">
+                {whatsappMessage}
+              </pre>
+            </div>
+
+            <a
+              href={whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full min-h-[52px] rounded-xl bg-[#EB2026] hover:bg-[#C8191E] text-white font-bold text-base flex items-center justify-center gap-2 transition-colors"
+            >
+              <MessageCircle className="w-5 h-5" />
+              <span>Abrir WhatsApp ahora</span>
+            </a>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'profile' && (
+        <div className="w-full max-w-xl mx-auto p-4 sm:p-6 space-y-5">
+          <div>
+            <h1 className="text-2xl font-extrabold text-black">Mi Perfil de Cliente</h1>
+            <p className="text-sm text-neutral-500 mt-0.5">
+              Tus datos se guardan en este dispositivo para pedir taxis al instante.
+            </p>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!editName.trim() || !editPhone.trim()) return;
+              onUpdateProfile({
+                ...profile,
+                name: editName.trim(),
+                phone: editPhone.trim(),
+              });
+              setProfileSaved(true);
+              window.setTimeout(() => setProfileSaved(false), 2500);
+            }}
+            className="rounded-2xl bg-white border border-neutral-200 p-5 space-y-4"
+          >
+            <div>
+              <label htmlFor="edit-p-name" className="block text-sm font-semibold text-black mb-1.5">
+                Nombre
+              </label>
+              <input
+                id="edit-p-name"
+                type="text"
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                maxLength={80}
+                className="w-full min-h-[48px] px-4 rounded-xl border border-neutral-300 text-base text-black focus:outline-none focus:border-black"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="edit-p-phone" className="block text-sm font-semibold text-black mb-1.5">
+                Teléfono / WhatsApp
+              </label>
+              <input
+                id="edit-p-phone"
+                type="tel"
+                value={editPhone}
+                onChange={(e) => setEditPhone(e.target.value)}
+                maxLength={25}
+                className="w-full min-h-[48px] px-4 rounded-xl border border-neutral-300 font-mono text-base text-black focus:outline-none focus:border-black"
+              />
+            </div>
+
+            {profileSaved && (
+              <p className="text-sm font-semibold text-black">Datos actualizados correctamente.</p>
+            )}
+
+            <button
+              type="submit"
+              className="w-full min-h-[50px] rounded-xl bg-black hover:bg-neutral-800 text-white font-semibold text-sm transition-colors cursor-pointer"
+            >
+              Guardar cambios
+            </button>
+          </form>
+        </div>
+      )}
+    </AppShell>
+  );
+};

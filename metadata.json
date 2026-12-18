@@ -1,0 +1,6 @@
+{
+  "name": "Taxis Unidos",
+  "description": "Aplicación de solicitud y rastreo de taxis en tiempo real para pasajeros y choferes de Grupo Taxis Unidos.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
