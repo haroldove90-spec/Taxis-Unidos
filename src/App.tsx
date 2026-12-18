@@ -98,13 +98,28 @@ export default function App() {
       profile.unitNumber,
       profile.name,
       profile.phone,
-      'available'
+      'available',
+      profile.plate
     );
     localStorage.setItem(DRIVER_STORAGE_KEY, JSON.stringify(profile));
+    localStorage.setItem(`taxis_unidos_driver_profile_${profile.unitNumber}`, JSON.stringify(profile));
     localStorage.setItem(ACTIVE_ROLE_KEY, 'driver');
     setDriverProfile(profile);
     setActiveRole('driver');
   };
+
+  const handleUpdateDriver = async (profile: DriverProfile) => {
+    await dispatch.updateDriverProfile(
+      profile.unitNumber,
+      profile.name,
+      profile.phone,
+      profile.plate
+    );
+    localStorage.setItem(DRIVER_STORAGE_KEY, JSON.stringify(profile));
+    localStorage.setItem(`taxis_unidos_driver_profile_${profile.unitNumber}`, JSON.stringify(profile));
+    setDriverProfile(profile);
+  };
+
 
   const handleLogout = () => {
     if (activeRole === 'driver' && driverProfile) {
@@ -188,7 +203,7 @@ export default function App() {
           onDismissToast={dispatch.dismissToast}
           onMarkAllNotificationsRead={dispatch.markAllAsRead}
           onClearNotifications={dispatch.clearNotifications}
-          onSwitchUnit={handleEnterDriver}
+          onUpdateProfile={handleUpdateDriver}
           onSetUnitStatus={dispatch.setUnitStatus}
           onSendLocation={dispatch.sendDriverLocation}
           onAcceptRide={dispatch.acceptRide}

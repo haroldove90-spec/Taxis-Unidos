@@ -622,21 +622,21 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
                         </p>
                       )}
 
-                      {activeRide.driverPhone && (
+                      {(activeRide.driverPhone || assignedUnit?.driverPhone) && (
                         <div className="grid grid-cols-2 gap-2 pt-1">
                           <a
-                            href={`https://wa.me/${formatCleanPhone(activeRide.driverPhone)}?text=${encodeURIComponent(
-                              `Hola ${activeRide.driverName}, soy ${profile.name}, tu pasajero de Taxis Unidos.`
+                            href={`https://wa.me/${formatCleanPhone(activeRide.driverPhone || assignedUnit?.driverPhone || '')}?text=${encodeURIComponent(
+                              `Hola ${activeRide.driverName || 'Chofer'}, soy ${profile.name}, tu pasajero de Taxis Unidos.`
                             )}`}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="min-h-[44px] rounded-xl bg-black text-white text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-neutral-800 transition-colors"
                           >
-                            <MessageCircle className="w-4 h-4" />
+                            <MessageCircle className="w-4 h-4 text-green-400" />
                             <span>WhatsApp</span>
                           </a>
                           <a
-                            href={`tel:${formatCleanPhone(activeRide.driverPhone)}`}
+                            href={`tel:${formatCleanPhone(activeRide.driverPhone || assignedUnit?.driverPhone || '')}`}
                             className="min-h-[44px] rounded-xl border border-neutral-300 bg-white text-black text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-neutral-50 transition-colors"
                           >
                             <Phone className="w-4 h-4" />
@@ -879,7 +879,7 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
           >
             <div>
               <label htmlFor="edit-p-name" className="block text-sm font-semibold text-black mb-1.5">
-                Nombre
+                Nombre completo
               </label>
               <input
                 id="edit-p-name"
@@ -888,12 +888,13 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
                 onChange={(e) => setEditName(e.target.value)}
                 maxLength={80}
                 className="w-full min-h-[48px] px-4 rounded-xl border border-neutral-300 text-base text-black focus:outline-none focus:border-black"
+                placeholder="Ej. María López"
               />
             </div>
 
             <div>
               <label htmlFor="edit-p-phone" className="block text-sm font-semibold text-black mb-1.5">
-                Teléfono / WhatsApp
+                Número de WhatsApp para contacto con el chofer
               </label>
               <input
                 id="edit-p-phone"
@@ -902,11 +903,17 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
                 onChange={(e) => setEditPhone(e.target.value)}
                 maxLength={25}
                 className="w-full min-h-[48px] px-4 rounded-xl border border-neutral-300 font-mono text-base text-black focus:outline-none focus:border-black"
+                placeholder="Ej. 52 1 55 1234 5678"
               />
+              <p className="text-xs text-neutral-500 mt-1.5">
+                El chofer de tu unidad asignada podrá pulsar el botón de WhatsApp para comunicarse contigo durante la recogida y viaje.
+              </p>
             </div>
 
             {profileSaved && (
-              <p className="text-sm font-semibold text-black">Datos actualizados correctamente.</p>
+              <p className="text-sm font-semibold text-green-700 bg-green-50 p-3 rounded-xl border border-green-200">
+                ✓ Perfil actualizado correctamente. Tus datos y WhatsApp están guardados.
+              </p>
             )}
 
             <button

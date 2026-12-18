@@ -19,11 +19,11 @@ const NOTIFICATIONS_STORAGE_KEY = 'taxis_unidos_app_notifications';
 
 function createInitialUnits(): TaxiUnit[] {
   const now = Date.now();
-  return [1, 2, 3, 4, 5, 6].map((unitNumber) => ({
+  return [1, 2, 3, 4, 5, 6, 7].map((unitNumber) => ({
     unitNumber,
-    driverName: '',
+    driverName: unitNumber === 7 ? 'Haroldo Anguiano' : '',
     driverPhone: '',
-    plate: `TU-${unitNumber}0${unitNumber}`,
+    plate: unitNumber === 7 ? 'TU-707' : `TU-${unitNumber}0${unitNumber}`,
     status: 'offline' as UnitStatus,
     location: null,
     activeRideId: null,
@@ -36,8 +36,24 @@ function loadLocalState(): DispatchState {
     const raw = localStorage.getItem(LOCAL_STATE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<DispatchState>;
-      if (Array.isArray(parsed.units) && parsed.units.length === 6 && Array.isArray(parsed.rides)) {
-        return { units: parsed.units, rides: parsed.rides };
+      if (Array.isArray(parsed.units) && parsed.units.length >= 6 && Array.isArray(parsed.rides)) {
+        const hasUnit7 = parsed.units.some((u) => u.unitNumber === 7);
+        const resolvedUnits = hasUnit7
+          ? parsed.units
+          : [
+              ...parsed.units,
+              {
+                unitNumber: 7,
+                driverName: 'Haroldo Anguiano',
+                driverPhone: '',
+                plate: 'TU-707',
+                status: 'offline' as UnitStatus,
+                location: null,
+                activeRideId: null,
+                updatedAt: Date.now(),
+              },
+            ];
+        return { units: resolvedUnits, rides: parsed.rides };
       }
     }
   } catch {
@@ -45,6 +61,7 @@ function loadLocalState(): DispatchState {
   }
   return { units: createInitialUnits(), rides: [] };
 }
+
 
 function saveLocalState(next: DispatchState) {
   try {
@@ -335,13 +352,14 @@ export function useDispatchSync() {
     };
   }, [fetchState, commitState, triggerNotification]);
 
-  // Driver registers session (Unidad 1 a 6)
+  // Driver registers session (Unidades 1 a 7)
   const registerDriverSession = useCallback(
     async (
       unitNumber: number,
       driverName: string,
       driverPhone: string,
-      status?: UnitStatus
+      status?: UnitStatus,
+      plate?: string
     ) => {
       const now = Date.now();
       const resolvedStatus: UnitStatus = status || 'available';
@@ -351,8 +369,9 @@ export function useDispatchSync() {
         if (u.unitNumber !== unitNumber) return u;
         return {
           ...u,
-          driverName,
-          driverPhone,
+          driverName: driverName || u.driverName,
+          driverPhone: driverPhone || u.driverPhone,
+          plate: plate || u.plate,
           status: resolvedStatus,
           updatedAt: now,
         };
@@ -367,7 +386,7 @@ export function useDispatchSync() {
             driver_name: driverName,
             driver_phone: driverPhone,
             status: resolvedStatus,
-            plate: `TU-${unitNumber}0${unitNumber}`,
+            plate: plate || (unitNumber === 7 ? 'TU-707' : `TU-${unitNumber}0${unitNumber}`),
             updated_at: new Date().toISOString(),
           });
         } catch (err) {
@@ -377,6 +396,45 @@ export function useDispatchSync() {
     },
     [commitState]
   );
+
+  // Driver updates profile (Name, WhatsApp Phone, Plate)
+  const updateDriverProfile = useCallback(
+    async (
+      unitNumber: number,
+      driverName: string,
+      driverPhone: string,
+      plate?: string
+    ) => {
+      const now = Date.now();
+      const nextUnits = stateRef.current.units.map((u) => {
+        if (u.unitNumber !== unitNumber) return u;
+        return {
+          ...u,
+          driverName,
+          driverPhone,
+          plate: plate || u.plate,
+          updatedAt: now,
+        };
+      });
+      commitState({ ...stateRef.current, units: nextUnits });
+
+      if (isSupabaseConfigured) {
+        try {
+          const updates: Record<string, unknown> = {
+            driver_name: driverName,
+            driver_phone: driverPhone,
+            updated_at: new Date().toISOString(),
+          };
+          if (plate) updates.plate = plate;
+          await supabase.from('units').update(updates).eq('unit_number', unitNumber);
+        } catch (err) {
+          console.warn('Could not update driver profile in Supabase:', err);
+        }
+      }
+    },
+    [commitState]
+  );
+
 
   // Driver toggles status (Disponible / Ocupado / Offline)
   const setUnitStatus = useCallback(
@@ -737,6 +795,7 @@ export function useDispatchSync() {
     clearNotifications,
     refresh: fetchState,
     registerDriverSession,
+    updateDriverProfile,
     setUnitStatus,
     sendDriverLocation,
     createRide,

@@ -13,6 +13,7 @@ import {
   Navigation,
   Phone,
   Power,
+  User,
   X,
 } from 'lucide-react';
 import { AppShell, type NavItem } from './AppShell';
@@ -22,7 +23,6 @@ import { NotificationsView } from './NotificationsView';
 import { NotificationToast } from './NotificationToast';
 import { useGeolocation, type GeolocationFix } from '../hooks/useGeolocation';
 import type { AppNotification } from '../lib/notifications';
-
 import {
   FARE_CONFIG,
   RIDE_STATUS_LABELS,
@@ -43,8 +43,9 @@ interface DriverWorkspaceProps {
   onDismissToast: () => void;
   onMarkAllNotificationsRead: () => void;
   onClearNotifications: () => void;
-  onSwitchUnit: (next: DriverProfile) => Promise<void>;
+  onUpdateProfile: (next: DriverProfile) => Promise<void>;
   onSetUnitStatus: (unitNumber: number, status: UnitStatus) => Promise<void>;
+
   onSendLocation: (
     unitNumber: number,
     lat: number,
@@ -89,7 +90,7 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
   onDismissToast,
   onMarkAllNotificationsRead,
   onClearNotifications,
-  onSwitchUnit,
+  onUpdateProfile,
   onSetUnitStatus,
   onSendLocation,
   onAcceptRide,
@@ -97,7 +98,7 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
   onUpdateRideStatus,
   onLogout,
 }) => {
-  const [activeTab, setActiveTab] = useState<'panel' | 'requests' | 'notifications' | 'history' | 'unit'>('panel');
+  const [activeTab, setActiveTab] = useState<'panel' | 'requests' | 'notifications' | 'history' | 'profile'>('panel');
   const [gpsEnabled, setGpsEnabled] = useState(true);
   const [gpsNotice, setGpsNotice] = useState('');
   const [actionError, setActionError] = useState('');
@@ -106,11 +107,12 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
   const [focusTarget, setFocusTarget] = useState<GeoPoint | null>(null);
   const [focusNonce, setFocusNonce] = useState(0);
 
-  // Unit switch form state
-  const [editUnitNumber, setEditUnitNumber] = useState(profile.unitNumber);
+  // Driver profile editor state
   const [editDriverName, setEditDriverName] = useState(profile.name);
   const [editDriverPhone, setEditDriverPhone] = useState(profile.phone);
-  const [switchingUnit, setSwitchingUnit] = useState(false);
+  const [editDriverPlate, setEditDriverPlate] = useState(profile.plate || '');
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileSaved, setProfileSaved] = useState(false);
 
   const lastSentRef = useRef<number>(0);
   const centeredOnceRef = useRef<boolean>(false);
@@ -256,8 +258,9 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
       badgeCount: unreadNotificationsCount > 0 ? unreadNotificationsCount : undefined,
     },
     { id: 'history', label: 'Historial', icon: History },
-    { id: 'unit', label: 'Mi Unidad', icon: Car },
+    { id: 'profile', label: 'Mi Perfil', icon: User },
   ];
+
 
   const isAvailable = myUnit?.status === 'available';
   const mapCenter = myUnit?.location
@@ -789,113 +792,132 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
         </div>
       )}
 
-      {activeTab === 'unit' && (
-        <div className="w-full max-w-3xl mx-auto p-4 sm:p-6 space-y-5">
+      {activeTab === 'profile' && (
+        <div className="w-full max-w-2xl mx-auto p-4 sm:p-6 space-y-5">
           <div>
-            <h1 className="text-2xl font-extrabold text-black">Configuración de Unidad</h1>
+            <h1 className="text-2xl font-extrabold text-black">Mi Perfil de Chofer</h1>
             <p className="text-sm text-neutral-500 mt-0.5">
-              Cambia de unidad (1 a 6) o actualiza tu nombre y teléfono de chofer.
+              Administra tu nombre, datos del vehículo y número de WhatsApp para contacto directo con los pasajeros.
             </p>
+          </div>
+
+          {/* Driver Badge Summary Card */}
+          <div className="rounded-2xl bg-black text-white p-5 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-12 h-12 rounded-xl bg-[#EB2026] text-white flex flex-col items-center justify-center font-mono font-bold shrink-0">
+                <span className="text-[10px] leading-none">UNIDAD</span>
+                <span className="text-lg leading-tight">{profile.unitNumber}</span>
+              </div>
+              <div className="min-w-0 truncate">
+                <span className="text-xs text-neutral-400 block font-mono">Usuario: {profile.username}</span>
+                <p className="text-base font-bold text-white truncate">
+                  {editDriverName || profile.name || `Chofer Unidad ${profile.unitNumber}`}
+                </p>
+                <p className="text-xs text-neutral-300 font-mono">
+                  Placa: {editDriverPlate || myUnit?.plate || profile.plate || `TU-${profile.unitNumber}0${profile.unitNumber}`}
+                </p>
+              </div>
+            </div>
+            <span
+              className={`px-3 py-1 rounded-full text-xs font-bold shrink-0 ${
+                isAvailable ? 'bg-green-600 text-white' : 'bg-neutral-700 text-neutral-300'
+              }`}
+            >
+              {isAvailable ? 'Disponible' : 'Pausado'}
+            </span>
           </div>
 
           <form
             onSubmit={async (e) => {
               e.preventDefault();
               if (!editDriverName.trim()) return;
-              setSwitchingUnit(true);
+              setSavingProfile(true);
               setActionError('');
               try {
-                await onSwitchUnit({
-                  unitNumber: editUnitNumber,
+                await onUpdateProfile({
+                  ...profile,
                   name: editDriverName.trim(),
                   phone: editDriverPhone.trim(),
+                  plate: editDriverPlate.trim(),
                 });
-                setActiveTab('panel');
+                setProfileSaved(true);
+                window.setTimeout(() => setProfileSaved(false), 3500);
               } catch (err) {
                 setActionError(
-                  err instanceof Error ? err.message : 'No se pudo actualizar la unidad.'
+                  err instanceof Error ? err.message : 'No se pudo actualizar el perfil.'
                 );
               } finally {
-                setSwitchingUnit(false);
+                setSavingProfile(false);
               }
             }}
-            className="rounded-2xl bg-white border border-neutral-200 p-5 space-y-5"
+            className="rounded-2xl bg-white border border-neutral-200 p-5 space-y-4 shadow-xs"
           >
             <div>
-              <span className="block text-sm font-semibold text-black mb-2">
-                Flota Grupo Taxis Unidos (6 Unidades)
-              </span>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                {state.units.map((u) => {
-                  const selected = editUnitNumber === u.unitNumber;
-                  return (
-                    <button
-                      key={u.unitNumber}
-                      type="button"
-                      onClick={() => setEditUnitNumber(u.unitNumber)}
-                      className={`min-h-[76px] p-3 rounded-xl border text-left transition-all cursor-pointer ${
-                        selected
-                          ? 'bg-[#EB2026] border-[#EB2026] text-white'
-                          : 'bg-white border-neutral-200 text-black hover:border-black'
-                      }`}
-                    >
-                      <span className="font-mono font-bold text-base tabular-nums block">
-                        Unidad {u.unitNumber}
-                      </span>
-                      <span
-                        className={`text-xs block truncate ${
-                          selected ? 'text-white/90' : 'text-neutral-500'
-                        }`}
-                      >
-                        {u.driverName || 'Sin asignar'} ·{' '}
-                        {u.status === 'available'
-                          ? 'Disponible'
-                          : u.status === 'busy'
-                            ? 'Ocupado'
-                            : 'Desconectado'}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+              <label htmlFor="p-driver-name" className="block text-sm font-semibold text-black mb-1.5">
+                Nombre completo del chofer
+              </label>
+              <input
+                id="p-driver-name"
+                type="text"
+                value={editDriverName}
+                onChange={(e) => setEditDriverName(e.target.value)}
+                maxLength={80}
+                className="w-full min-h-[48px] px-4 rounded-xl border border-neutral-300 text-base text-black focus:outline-none focus:border-black"
+                placeholder="Ej. Carlos Mendoza"
+              />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="u-driver-name" className="block text-sm font-semibold text-black mb-1.5">
-                  Nombre del chofer
-                </label>
-                <input
-                  id="u-driver-name"
-                  type="text"
-                  value={editDriverName}
-                  onChange={(e) => setEditDriverName(e.target.value)}
-                  maxLength={80}
-                  className="w-full min-h-[48px] px-4 rounded-xl border border-neutral-300 text-base text-black focus:outline-none focus:border-black"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="u-driver-phone" className="block text-sm font-semibold text-black mb-1.5">
-                  Teléfono del chofer
-                </label>
-                <input
-                  id="u-driver-phone"
-                  type="tel"
-                  value={editDriverPhone}
-                  onChange={(e) => setEditDriverPhone(e.target.value)}
-                  maxLength={25}
-                  className="w-full min-h-[48px] px-4 rounded-xl border border-neutral-300 font-mono text-base text-black focus:outline-none focus:border-black"
-                />
-              </div>
+            <div>
+              <label htmlFor="p-driver-phone" className="block text-sm font-semibold text-black mb-1.5">
+                Número de WhatsApp para contacto con pasajeros
+              </label>
+              <input
+                id="p-driver-phone"
+                type="tel"
+                value={editDriverPhone}
+                onChange={(e) => setEditDriverPhone(e.target.value)}
+                maxLength={25}
+                className="w-full min-h-[48px] px-4 rounded-xl border border-neutral-300 font-mono text-base text-black focus:outline-none focus:border-black"
+                placeholder="Ej. 52 1 55 9876 5432"
+              />
+              <p className="text-xs text-neutral-500 mt-1.5">
+                Los clientes verán este número y el botón de WhatsApp cuando les asignes o aceptes su viaje para comunicarse contigo.
+              </p>
             </div>
+
+            <div>
+              <label htmlFor="p-driver-plate" className="block text-sm font-semibold text-black mb-1.5">
+                Placa oficial del taxi
+              </label>
+              <input
+                id="p-driver-plate"
+                type="text"
+                value={editDriverPlate}
+                onChange={(e) => setEditDriverPlate(e.target.value)}
+                maxLength={20}
+                className="w-full min-h-[48px] px-4 rounded-xl border border-neutral-300 font-mono text-base text-black uppercase focus:outline-none focus:border-black"
+                placeholder="Ej. TU-101"
+              />
+            </div>
+
+            {profileSaved && (
+              <p className="text-sm font-semibold text-green-700 bg-green-50 p-3 rounded-xl border border-green-200">
+                ✓ Perfil de chofer guardado correctamente. Tu número de WhatsApp está sincronizado con la base y visible para los clientes.
+              </p>
+            )}
+
+            {actionError && (
+              <p role="alert" className="text-sm font-medium text-[#EB2026]">
+                {actionError}
+              </p>
+            )}
 
             <button
               type="submit"
-              disabled={switchingUnit}
+              disabled={savingProfile}
               className="w-full min-h-[50px] rounded-xl bg-black hover:bg-neutral-800 text-white font-bold text-sm transition-colors cursor-pointer"
             >
-              {switchingUnit ? 'Guardando...' : `Guardar y usar Unidad ${editUnitNumber}`}
+              {savingProfile ? 'Guardando...' : 'Guardar cambios de perfil'}
             </button>
           </form>
         </div>

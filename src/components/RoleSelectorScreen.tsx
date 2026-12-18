@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Car, User, X } from 'lucide-react';
+import { Car, KeyRound, Lock, User, X } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
+import { verifyDriverCredentials } from '../lib/auth';
 import type { DriverProfile, PassengerProfile, TaxiUnit } from '../types';
 
 interface RoleSelectorScreenProps {
@@ -25,10 +26,10 @@ export const RoleSelectorScreen: React.FC<RoleSelectorScreenProps> = ({
   const [pPhone, setPPhone] = useState(savedPassenger?.phone || '');
   const [pError, setPError] = useState('');
 
-  // Driver quick-access form state
-  const [selectedUnit, setSelectedUnit] = useState<number>(savedDriver?.unitNumber || 1);
-  const [dName, setDName] = useState(savedDriver?.name || '');
-  const [dPhone, setDPhone] = useState(savedDriver?.phone || '');
+  // Driver credentials login form state (Only username & password, no unit or phone)
+  const [dUsername, setDUsername] = useState(savedDriver?.username || '');
+  const [dPassword, setDPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [dError, setDError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -43,6 +44,7 @@ export const RoleSelectorScreen: React.FC<RoleSelectorScreenProps> = ({
 
   const handleDriverCardClick = () => {
     setDError('');
+    setDPassword('');
     setModalRole('driver');
   };
 
@@ -55,7 +57,7 @@ export const RoleSelectorScreen: React.FC<RoleSelectorScreenProps> = ({
       return;
     }
     if (cleanPhone.replace(/\D/g, '').length < 8) {
-      setPError('Ingresa un número de teléfono válido.');
+      setPError('Ingresa un número de WhatsApp / teléfono válido.');
       return;
     }
     const id =
@@ -66,27 +68,55 @@ export const RoleSelectorScreen: React.FC<RoleSelectorScreenProps> = ({
 
   const handleDriverSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanName = dName.trim();
-    const cleanPhone = dPhone.trim();
-    if (!cleanName) {
-      setDError('Ingresa el nombre del chofer.');
-      return;
-    }
-    setSubmitting(true);
     setDError('');
+    setSubmitting(true);
+
     try {
-      await onEnterDriver({
-        unitNumber: selectedUnit,
-        name: cleanName,
-        phone: cleanPhone,
-      });
+      const res = await verifyDriverCredentials(dUsername, dPassword);
+      if (!res.success || !res.unitNumber) {
+        setDError(res.error || 'Credenciales no válidas.');
+        setSubmitting(false);
+        return;
+      }
+
+      // Check if driver had a previously saved custom name or phone
+      let customName = res.defaultName || `Chofer Unidad ${res.unitNumber}`;
+      let customPhone = '';
+      let customPlate = res.plate || `TU-${res.unitNumber}0${res.unitNumber}`;
+
+      try {
+        const stored = localStorage.getItem(`taxis_unidos_driver_profile_${res.unitNumber}`);
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (parsed.name) customName = parsed.name;
+          if (parsed.phone) customPhone = parsed.phone;
+          if (parsed.plate) customPlate = parsed.plate;
+        } else if (savedDriver && savedDriver.unitNumber === res.unitNumber) {
+          customName = savedDriver.name || customName;
+          customPhone = savedDriver.phone || '';
+          customPlate = savedDriver.plate || customPlate;
+        }
+      } catch {
+        // ignore
+      }
+
+      const profile: DriverProfile = {
+        unitNumber: res.unitNumber,
+        username: dUsername.trim().toLowerCase(),
+        name: customName,
+        phone: customPhone,
+        plate: customPlate,
+      };
+
+      await onEnterDriver(profile);
       setModalRole(null);
     } catch (err) {
-      setDError(err instanceof Error ? err.message : 'No se pudo iniciar sesión.');
+      setDError(err instanceof Error ? err.message : 'Error iniciando sesión.');
     } finally {
       setSubmitting(false);
     }
   };
+
 
   return (
     <main className="min-h-screen w-full bg-white flex flex-col items-center justify-center px-4 py-10 sm:px-8">
@@ -210,7 +240,7 @@ export const RoleSelectorScreen: React.FC<RoleSelectorScreenProps> = ({
         </div>
       )}
 
-      {/* Driver Unit 1-6 & Name Quick Access Modal */}
+      {/* Driver Credentials Login Modal (Usuario y Contraseña Únicamente) */}
       {modalRole === 'driver' && (
         <div
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4"
@@ -220,12 +250,17 @@ export const RoleSelectorScreen: React.FC<RoleSelectorScreenProps> = ({
         >
           <form
             onSubmit={(e) => void handleDriverSubmit(e)}
-            className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl bg-white p-6 shadow-2xl border border-neutral-200 space-y-5 max-h-[92vh] overflow-y-auto"
+            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-white p-6 shadow-2xl border border-neutral-200 space-y-5"
           >
             <div className="flex items-center justify-between">
-              <h2 id="driver-modal-title" className="text-xl font-bold text-black">
-                Acceso Chofer
-              </h2>
+              <div>
+                <h2 id="driver-modal-title" className="text-xl font-bold text-black">
+                  Acceso Chofer
+                </h2>
+                <p className="text-xs text-neutral-500 mt-0.5">
+                  Ingresa tu usuario y contraseña de chofer
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setModalRole(null)}
@@ -236,92 +271,64 @@ export const RoleSelectorScreen: React.FC<RoleSelectorScreenProps> = ({
               </button>
             </div>
 
-            <div>
-              <span className="block text-sm font-semibold text-black mb-2">
-                Selecciona tu Unidad (1 a 6)
-              </span>
-              <div className="grid grid-cols-3 gap-2.5">
-                {units.map((unit) => {
-                  const isSelected = selectedUnit === unit.unitNumber;
-                  const statusLabel =
-                    unit.status === 'available'
-                      ? 'Disponible'
-                      : unit.status === 'busy'
-                        ? 'En servicio'
-                        : 'Libre';
-                  return (
-                    <button
-                      key={unit.unitNumber}
-                      type="button"
-                      onClick={() => {
-                        setSelectedUnit(unit.unitNumber);
-                        if (!dName && unit.driverName) {
-                          setDName(unit.driverName);
-                        }
-                      }}
-                      className={`min-h-[68px] rounded-xl border p-2.5 flex flex-col items-center justify-center transition-all cursor-pointer ${
-                        isSelected
-                          ? 'bg-[#EB2026] border-[#EB2026] text-white'
-                          : 'bg-white border-neutral-200 text-black hover:border-black'
-                      }`}
-                    >
-                      <span className="font-mono font-bold text-base tabular-nums">
-                        Unidad {unit.unitNumber}
-                      </span>
-                      <span
-                        className={`text-[11px] mt-0.5 ${
-                          isSelected ? 'text-white/90' : 'text-neutral-500'
-                        }`}
-                      >
-                        {statusLabel}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
             <div className="space-y-4">
               <div>
                 <label
-                  htmlFor="driver-name"
+                  htmlFor="driver-username"
                   className="block text-sm font-semibold text-black mb-1.5"
                 >
-                  Nombre del chofer
+                  Usuario de Chofer
                 </label>
-                <input
-                  id="driver-name"
-                  type="text"
-                  autoComplete="name"
-                  value={dName}
-                  onChange={(e) => setDName(e.target.value)}
-                  placeholder="Ej. Carlos Mendoza"
-                  maxLength={80}
-                  className="w-full min-h-[48px] px-4 rounded-xl border border-neutral-300 bg-white text-black text-base focus:outline-none focus:border-black"
-                />
+                <div className="relative">
+                  <input
+                    id="driver-username"
+                    type="text"
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    value={dUsername}
+                    onChange={(e) => setDUsername(e.target.value)}
+                    placeholder="Ej. taxi-1, taxi-2... o haroldo90"
+                    maxLength={40}
+                    className="w-full min-h-[48px] px-4 rounded-xl border border-neutral-300 bg-white text-black text-base font-mono focus:outline-none focus:border-black"
+                    autoFocus
+                  />
+                  <div className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 pointer-events-none">
+                    <User className="w-4 h-4" />
+                  </div>
+                </div>
               </div>
 
               <div>
                 <label
-                  htmlFor="driver-phone"
+                  htmlFor="driver-password"
                   className="block text-sm font-semibold text-black mb-1.5"
                 >
-                  Teléfono de contacto (opcional)
+                  Contraseña / Clave
                 </label>
-                <input
-                  id="driver-phone"
-                  type="tel"
-                  autoComplete="tel"
-                  value={dPhone}
-                  onChange={(e) => setDPhone(e.target.value)}
-                  placeholder="Ej. 55 9876 5432"
-                  maxLength={25}
-                  className="w-full min-h-[48px] px-4 rounded-xl border border-neutral-300 bg-white text-black text-base font-mono focus:outline-none focus:border-black"
-                />
+                <div className="relative">
+                  <input
+                    id="driver-password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    value={dPassword}
+                    onChange={(e) => setDPassword(e.target.value)}
+                    placeholder="Ingresa tu clave"
+                    maxLength={50}
+                    className="w-full min-h-[48px] px-4 pr-11 rounded-xl border border-neutral-300 bg-white text-black text-base font-mono focus:outline-none focus:border-black"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-neutral-500 hover:text-black cursor-pointer text-xs font-semibold"
+                    aria-label={showPassword ? 'Ocultar clave' : 'Mostrar clave'}
+                  >
+                    {showPassword ? <KeyRound className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
 
               {dError && (
-                <p role="alert" className="text-sm font-medium text-[#EB2026]">
+                <p role="alert" className="text-sm font-medium text-[#EB2026] bg-[#EB2026]/10 p-2.5 rounded-xl border border-[#EB2026]/20">
                   {dError}
                 </p>
               )}
@@ -330,10 +337,16 @@ export const RoleSelectorScreen: React.FC<RoleSelectorScreenProps> = ({
             <button
               type="submit"
               disabled={submitting}
-              className="w-full min-h-[52px] rounded-xl bg-[#EB2026] hover:bg-[#C8191E] disabled:opacity-60 active:scale-[0.99] text-white font-semibold text-base transition-all cursor-pointer"
+              className="w-full min-h-[52px] rounded-xl bg-[#EB2026] hover:bg-[#C8191E] disabled:opacity-60 active:scale-[0.99] text-white font-semibold text-base transition-all cursor-pointer shadow-sm"
             >
-              {submitting ? 'Conectando unidad...' : `Entrar en Unidad ${selectedUnit}`}
+              {submitting ? 'Verificando credenciales...' : 'Iniciar Sesión Chofer'}
             </button>
+
+            <p className="text-[11px] text-neutral-500 text-center">
+              Usuarios autorizados: <span className="font-mono font-semibold text-black">taxi-1</span> a{' '}
+              <span className="font-mono font-semibold text-black">taxi-6</span> y{' '}
+              <span className="font-mono font-semibold text-black">haroldo90</span>
+            </p>
           </form>
         </div>
       )}

@@ -1,0 +1,75 @@
+import { supabase, isSupabaseConfigured } from './supabase';
+
+export interface DriverAccountConfig {
+  username: string;
+  unitNumber: number;
+  defaultName: string;
+  plate: string;
+}
+
+export const DRIVER_ACCOUNTS: Record<string, { password: string; unitNumber: number; defaultName: string; plate: string }> = {
+  'taxi-1': { password: 'Chevropar#1970', unitNumber: 1, defaultName: 'Chofer Unidad 1', plate: 'TU-101' },
+  'taxi-2': { password: 'Chevropar#1970', unitNumber: 2, defaultName: 'Chofer Unidad 2', plate: 'TU-202' },
+  'taxi-3': { password: 'Chevropar#1970', unitNumber: 3, defaultName: 'Chofer Unidad 3', plate: 'TU-303' },
+  'taxi-4': { password: 'Chevropar#1970', unitNumber: 4, defaultName: 'Chofer Unidad 4', plate: 'TU-404' },
+  'taxi-5': { password: 'Chevropar#1970', unitNumber: 5, defaultName: 'Chofer Unidad 5', plate: 'TU-505' },
+  'taxi-6': { password: 'Chevropar#1970', unitNumber: 6, defaultName: 'Chofer Unidad 6', plate: 'TU-606' },
+  'haroldo90': { password: 'Chevropar#1970', unitNumber: 7, defaultName: 'Haroldo Anguiano', plate: 'TU-707' },
+};
+
+export async function verifyDriverCredentials(
+  usernameInput: string,
+  passwordInput: string
+): Promise<{ success: boolean; unitNumber?: number; defaultName?: string; plate?: string; error?: string }> {
+  const cleanUser = usernameInput.trim().toLowerCase();
+  const cleanPass = passwordInput.trim();
+
+  if (!cleanUser) {
+    return { success: false, error: 'Ingresa tu usuario de chofer.' };
+  }
+  if (!cleanPass) {
+    return { success: false, error: 'Ingresa tu contraseña.' };
+  }
+
+  // 1. First verify against configured driver accounts
+  const localAccount = DRIVER_ACCOUNTS[cleanUser];
+  if (localAccount) {
+    if (cleanPass === localAccount.password) {
+      return {
+        success: true,
+        unitNumber: localAccount.unitNumber,
+        defaultName: localAccount.defaultName,
+        plate: localAccount.plate,
+      };
+    } else {
+      return { success: false, error: 'Contraseña incorrecta. Verifica tu clave.' };
+    }
+  }
+
+  // 2. Fallback check to Supabase driver_accounts table if present
+  if (isSupabaseConfigured) {
+    try {
+      const { data, error } = await supabase
+        .from('driver_accounts')
+        .select('*')
+        .eq('username', cleanUser)
+        .maybeSingle();
+
+      if (!error && data && data.password === cleanPass) {
+        return {
+          success: true,
+          unitNumber: data.unit_number,
+          defaultName: data.full_name || `Chofer Unidad ${data.unit_number}`,
+          plate: `TU-${data.unit_number}0${data.unit_number}`,
+        };
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return {
+    success: false,
+    error: 'Usuario no reconocido. Utiliza: taxi-1 a taxi-6 o haroldo90.',
+  };
+}

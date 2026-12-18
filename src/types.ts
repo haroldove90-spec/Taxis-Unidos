@@ -72,8 +72,10 @@ export interface PassengerProfile {
 
 export interface DriverProfile {
   unitNumber: number;
+  username: string;
   name: string;
   phone: string;
+  plate?: string;
 }
 
 export const BRAND_LOGO_URL = 'https://appdesignproyectos.com/taxilogo.png';

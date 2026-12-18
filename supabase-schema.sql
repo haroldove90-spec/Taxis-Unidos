@@ -1,11 +1,11 @@
 -- ==============================================================================
--- SCHEMA SQL PARA GRUPO TAXIS UNIDOS (SUPABASE)
+-- SCHEMA SQL ACTUALIZADO PARA GRUPO TAXIS UNIDOS (SUPABASE)
 -- Copia y pega todo este script en el "SQL Editor" de tu panel de Supabase y pulsa "Run"
 -- ==============================================================================
 
--- 1. Tabla de Unidades de Taxi (Unidades 1 a 6)
+-- 1. Tabla de Unidades de Taxi (Unidades 1 a 6 + Unidad 7 Especial Haroldo90)
 create table if not exists public.units (
-  unit_number integer primary key check (unit_number between 1 and 6),
+  unit_number integer primary key,
   driver_name text default '',
   driver_phone text default '',
   plate text default '',
@@ -18,7 +18,23 @@ create table if not exists public.units (
   updated_at timestamptz not null default now()
 );
 
--- 2. Tabla de Viajes (Solicitudes y estados de viaje)
+-- Asegurar restricción de unidad 1 a 10 (por si la tabla ya existía con 1 a 6)
+alter table public.units drop constraint if exists units_unit_number_check;
+alter table public.units add constraint units_unit_number_check check (unit_number between 1 and 10);
+
+-- 2. Tabla de Credenciales y Cuentas de Choferes
+create table if not exists public.driver_accounts (
+  username text primary key,
+  password text not null,
+  unit_number integer not null references public.units(unit_number) on delete cascade,
+  full_name text not null default '',
+  whatsapp_phone text not null default '',
+  plate text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 3. Tabla de Viajes (Solicitudes y estados de viaje)
 create table if not exists public.rides (
   id text primary key,
   passenger_id text not null,
@@ -46,23 +62,32 @@ create table if not exists public.rides (
   cancelled_at timestamptz
 );
 
--- 3. Índices para consultas en tiempo real rápidas
+-- 4. Índices para consultas en tiempo real rápidas
 create index if not exists idx_rides_status on public.rides(status);
 create index if not exists idx_rides_passenger on public.rides(passenger_id);
 create index if not exists idx_rides_created on public.rides(created_at desc);
 
--- 4. Habilitar Seguridad a Nivel de Fila (RLS) y Políticas para el cliente anon
+-- 5. Habilitar Seguridad a Nivel de Fila (RLS) y Políticas
 alter table public.units enable row level security;
+alter table public.driver_accounts enable row level security;
 alter table public.rides enable row level security;
 
 -- Habilitar réplica completa para que Supabase Realtime envíe todos los campos al actualizar
 alter table public.units replica identity full;
+alter table public.driver_accounts replica identity full;
 alter table public.rides replica identity full;
-
 
 drop policy if exists "Acceso total para clientes de Taxis Unidos (units)" on public.units;
 create policy "Acceso total para clientes de Taxis Unidos (units)"
   on public.units
+  for all
+  to anon, authenticated
+  using (true)
+  with check (true);
+
+drop policy if exists "Acceso total para choferes de Taxis Unidos (driver_accounts)" on public.driver_accounts;
+create policy "Acceso total para choferes de Taxis Unidos (driver_accounts)"
+  on public.driver_accounts
   for all
   to anon, authenticated
   using (true)
@@ -76,7 +101,7 @@ create policy "Acceso total para clientes de Taxis Unidos (rides)"
   using (true)
   with check (true);
 
--- 5. Activar Tiempo Real (Supabase Realtime) para que choferes y pasajeros reciban avisos instantáneos
+-- 6. Activar Supabase Realtime para unidades, choferes y viajes
 do $$
 begin
   if not exists (
@@ -88,18 +113,41 @@ begin
 
   if not exists (
     select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'driver_accounts'
+  ) then
+    alter publication supabase_realtime add table public.driver_accounts;
+  end if;
+
+  if not exists (
+    select 1 from pg_publication_tables
     where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'rides'
   ) then
     alter publication supabase_realtime add table public.rides;
   end if;
 end $$;
 
--- 6. Semilla inicial de las 6 unidades oficiales de Taxis Unidos
-insert into public.units (unit_number, plate, status) values
-  (1, 'TU-101', 'offline'),
-  (2, 'TU-202', 'offline'),
-  (3, 'TU-303', 'offline'),
-  (4, 'TU-404', 'offline'),
-  (5, 'TU-505', 'offline'),
-  (6, 'TU-606', 'offline')
+-- 7. Semilla inicial de las 7 unidades oficiales de Taxis Unidos
+insert into public.units (unit_number, plate, status, driver_name) values
+  (1, 'TU-101', 'offline', 'Chofer Unidad 1'),
+  (2, 'TU-202', 'offline', 'Chofer Unidad 2'),
+  (3, 'TU-303', 'offline', 'Chofer Unidad 3'),
+  (4, 'TU-404', 'offline', 'Chofer Unidad 4'),
+  (5, 'TU-505', 'offline', 'Chofer Unidad 5'),
+  (6, 'TU-606', 'offline', 'Chofer Unidad 6'),
+  (7, 'TU-707', 'offline', 'Haroldo Anguiano')
 on conflict (unit_number) do nothing;
+
+-- 8. Credenciales autorizadas para los choferes (Contraseña: Chevropar#1970)
+insert into public.driver_accounts (username, password, unit_number, full_name, plate) values
+  ('taxi-1', 'Chevropar#1970', 1, 'Chofer Unidad 1', 'TU-101'),
+  ('taxi-2', 'Chevropar#1970', 2, 'Chofer Unidad 2', 'TU-202'),
+  ('taxi-3', 'Chevropar#1970', 3, 'Chofer Unidad 3', 'TU-303'),
+  ('taxi-4', 'Chevropar#1970', 4, 'Chofer Unidad 4', 'TU-404'),
+  ('taxi-5', 'Chevropar#1970', 5, 'Chofer Unidad 5', 'TU-505'),
+  ('taxi-6', 'Chevropar#1970', 6, 'Chofer Unidad 6', 'TU-606'),
+  ('haroldo90', 'Chevropar#1970', 7, 'Haroldo Anguiano', 'TU-707')
+on conflict (username) do update set
+  password = excluded.password,
+  unit_number = excluded.unit_number,
+  full_name = excluded.full_name,
+  plate = excluded.plate;
