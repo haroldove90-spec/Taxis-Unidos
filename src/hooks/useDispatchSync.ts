@@ -1,4 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import {
+  sendSystemNotification,
+  type AppNotification,
+  type SoundType,
+} from '../lib/notifications';
 import type {
   DispatchState,
   PlaceLocation,
@@ -9,7 +15,7 @@ import type {
 } from '../types';
 
 const LOCAL_STATE_KEY = 'taxis_unidos_local_dispatch_state';
-const SYNC_CHANNEL_NAME = 'taxis_unidos_realtime_channel';
+const NOTIFICATIONS_STORAGE_KEY = 'taxis_unidos_app_notifications';
 
 function createInitialUnits(): TaxiUnit[] {
   const now = Date.now();
@@ -35,7 +41,7 @@ function loadLocalState(): DispatchState {
       }
     }
   } catch {
-    // ignore corrupted local cache
+    // ignore
   }
   return { units: createInitialUnits(), rides: [] };
 }
@@ -44,161 +50,292 @@ function saveLocalState(next: DispatchState) {
   try {
     localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(next));
   } catch {
-    // ignore storage quota errors
+    // ignore
   }
 }
 
-async function safeParseJson(res: Response): Promise<{ ok: boolean; isJson: boolean; data: Record<string, unknown> | null }> {
-  const contentType = res.headers.get('content-type') || '';
-  const text = await res.text();
-  const trimmed = text.trim();
-  if (!contentType.includes('application/json') && !trimmed.startsWith('{') && !trimmed.startsWith('[')) {
-    return { ok: false, isJson: false, data: null };
-  }
+function loadSavedNotifications(): AppNotification[] {
   try {
-    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-    return { ok: res.ok, isJson: true, data: parsed };
+    const raw = localStorage.getItem(NOTIFICATIONS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
   } catch {
-    return { ok: false, isJson: false, data: null };
+    // ignore
   }
+  return [];
+}
+
+interface SupabaseUnitRow {
+  unit_number: number;
+  driver_name: string;
+  driver_phone: string;
+  plate: string;
+  status: string;
+  lat: number | null;
+  lng: number | null;
+  heading: number | null;
+  accuracy: number | null;
+  active_ride_id: string | null;
+  updated_at: string;
+}
+
+interface SupabaseRideRow {
+  id: string;
+  passenger_id: string;
+  passenger_name: string;
+  passenger_phone: string;
+  origin_address: string;
+  origin_lat: number;
+  origin_lng: number;
+  destination_address: string;
+  destination_lat: number;
+  destination_lng: number;
+  distance_km: number;
+  duration_min: number;
+  estimated_fare: number;
+  status: string;
+  assigned_unit_number: number | null;
+  driver_name: string | null;
+  driver_phone: string | null;
+  rejected_by_units: number[] | null;
+  created_at: string;
+  accepted_at: string | null;
+  arrived_at: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  cancelled_at: string | null;
+}
+
+function mapSupabaseUnit(row: SupabaseUnitRow): TaxiUnit {
+  return {
+    unitNumber: row.unit_number,
+    driverName: row.driver_name || '',
+    driverPhone: row.driver_phone || '',
+    plate: row.plate || `TU-${row.unit_number}0${row.unit_number}`,
+    status: (row.status as UnitStatus) || 'offline',
+    location:
+      typeof row.lat === 'number' && typeof row.lng === 'number'
+        ? {
+            lat: row.lat,
+            lng: row.lng,
+            heading: row.heading,
+            accuracy: row.accuracy,
+            updatedAt: new Date(row.updated_at).getTime() || Date.now(),
+          }
+        : null,
+    activeRideId: row.active_ride_id || null,
+    updatedAt: new Date(row.updated_at).getTime() || Date.now(),
+  };
+}
+
+function mapSupabaseRide(row: SupabaseRideRow): Ride {
+  return {
+    id: row.id,
+    passengerId: row.passenger_id,
+    passengerName: row.passenger_name,
+    passengerPhone: row.passenger_phone,
+    origin: {
+      address: row.origin_address,
+      lat: row.origin_lat,
+      lng: row.origin_lng,
+    },
+    destination: {
+      address: row.destination_address,
+      lat: row.destination_lat,
+      lng: row.destination_lng,
+    },
+    distanceKm: Number(row.distance_km) || 0,
+    durationMin: Number(row.duration_min) || 0,
+    estimatedFare: Number(row.estimated_fare) || 45,
+    status: (row.status as RideStatus) || 'searching',
+    assignedUnitNumber: row.assigned_unit_number,
+    driverName: row.driver_name,
+    driverPhone: row.driver_phone,
+    rejectedByUnits: Array.isArray(row.rejected_by_units) ? row.rejected_by_units : [],
+    createdAt: new Date(row.created_at).getTime() || Date.now(),
+    acceptedAt: row.accepted_at ? new Date(row.accepted_at).getTime() : null,
+    arrivedAt: row.arrived_at ? new Date(row.arrived_at).getTime() : null,
+    startedAt: row.started_at ? new Date(row.started_at).getTime() : null,
+    completedAt: row.completed_at ? new Date(row.completed_at).getTime() : null,
+    cancelledAt: row.cancelled_at ? new Date(row.cancelled_at).getTime() : null,
+  };
 }
 
 export function useDispatchSync() {
   const [state, setState] = useState<DispatchState>(() => loadLocalState());
   const [isConnected, setIsConnected] = useState(false);
+  const [notifications, setNotifications] = useState<AppNotification[]>(() =>
+    loadSavedNotifications()
+  );
+  const [toastNotification, setToastNotification] = useState<AppNotification | null>(null);
 
   const stateRef = useRef<DispatchState>(state);
   stateRef.current = state;
 
-  const wsRef = useRef<WebSocket | null>(null);
-  const channelRef = useRef<BroadcastChannel | null>(null);
-  const reconnectTimerRef = useRef<number | null>(null);
+  const previousRidesRef = useRef<Map<string, RideStatus>>(new Map());
 
-  const commitState = useCallback((next: DispatchState, broadcastLocally = false) => {
-    stateRef.current = next;
-    setState(next);
-    saveLocalState(next);
-    if (broadcastLocally) {
-      try {
-        channelRef.current?.postMessage({ type: 'state:sync', data: next });
-      } catch {
-        // ignore closed channel
-      }
-    }
-  }, []);
-
-  const fetchState = useCallback(async () => {
-    try {
-      const res = await fetch('/api/state');
-      const parsed = await safeParseJson(res);
-      if (parsed.ok && parsed.isJson && parsed.data) {
-        const data = parsed.data as unknown as DispatchState;
-        if (Array.isArray(data.units) && data.units.length === 6) {
-          commitState(data, false);
-        }
-      }
-    } catch {
-      // Keep local state if server is temporarily unreachable
-    }
-  }, [commitState]);
-
-  useEffect(() => {
-    void fetchState();
-
-    // Multi-tab fallback sync via BroadcastChannel + storage event
-    if (typeof BroadcastChannel !== 'undefined') {
-      const ch = new BroadcastChannel(SYNC_CHANNEL_NAME);
-      channelRef.current = ch;
-      ch.onmessage = (event) => {
-        const msg = event.data as { type?: string; data?: DispatchState };
-        if (msg?.type === 'state:sync' && msg.data) {
-          stateRef.current = msg.data;
-          setState(msg.data);
-          saveLocalState(msg.data);
-        }
+  const triggerNotification = useCallback(
+    (
+      title: string,
+      body: string,
+      type: SoundType,
+      role: 'passenger' | 'driver' | 'all'
+    ) => {
+      const item: AppNotification = {
+        id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        title,
+        body,
+        type,
+        role,
+        timestamp: Date.now(),
+        read: false,
       };
-    }
 
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === LOCAL_STATE_KEY && e.newValue) {
+      setNotifications((prev) => {
+        const next = [item, ...prev].slice(0, 50);
         try {
-          const parsed = JSON.parse(e.newValue) as DispatchState;
-          if (Array.isArray(parsed.units) && parsed.units.length === 6) {
-            stateRef.current = parsed;
-            setState(parsed);
-          }
+          localStorage.setItem(NOTIFICATIONS_STORAGE_KEY, JSON.stringify(next));
         } catch {
           // ignore
         }
+        return next;
+      });
+
+      setToastNotification(item);
+      sendSystemNotification(title, body, type);
+    },
+    []
+  );
+
+  const commitState = useCallback((next: DispatchState) => {
+    stateRef.current = next;
+    setState(next);
+    saveLocalState(next);
+  }, []);
+
+  // Fetch state from Supabase (or fallback to local / Express server)
+  const fetchState = useCallback(async () => {
+    if (!isSupabaseConfigured) return;
+
+    try {
+      const [unitsRes, ridesRes] = await Promise.all([
+        supabase.from('units').select('*').order('unit_number', { ascending: true }),
+        supabase.from('rides').select('*').order('created_at', { ascending: false }).limit(60),
+      ]);
+
+      if (!unitsRes.error && unitsRes.data && unitsRes.data.length > 0) {
+        const units = (unitsRes.data as SupabaseUnitRow[]).map(mapSupabaseUnit);
+        const rides = (ridesRes.data as SupabaseRideRow[] || []).map(mapSupabaseRide);
+        commitState({ units, rides });
+        setIsConnected(true);
+        return;
       }
-    };
-    window.addEventListener('storage', onStorage);
+    } catch (err) {
+      console.warn('Supabase fetch failed, falling back to local sync:', err);
+    }
+  }, [commitState]);
 
-    // Primary real-time WebSocket connection to server.ts
-    let unmounted = false;
-    let attempt = 0;
+  // Real-time listener via Supabase Realtime Channels
+  useEffect(() => {
+    void fetchState();
 
-    const connect = () => {
-      if (unmounted) return;
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${protocol}//${window.location.host}/ws`;
+    if (!isSupabaseConfigured) return;
 
-      try {
-        const ws = new WebSocket(wsUrl);
-        wsRef.current = ws;
-
-        ws.onopen = () => {
-          attempt = 0;
-          setIsConnected(true);
-        };
-
-        ws.onmessage = (event) => {
-          try {
-            const message = JSON.parse(String(event.data)) as {
-              type?: string;
-              data?: DispatchState;
-            };
-            if (message.type === 'state:sync' && message.data) {
-              commitState(message.data, false);
-            }
-          } catch {
-            // ignore malformed frame
+    const channel = supabase
+      .channel('taxis-unidos-realtime-channel')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'units' },
+        (payload) => {
+          if (!payload.new || typeof (payload.new as { unit_number?: unknown }).unit_number !== 'number') {
+            return;
           }
-        };
+          const updated = mapSupabaseUnit(payload.new as SupabaseUnitRow);
+          const nextUnits = stateRef.current.units.map((u) =>
+            u.unitNumber === updated.unitNumber ? updated : u
+          );
+          commitState({ ...stateRef.current, units: nextUnits });
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'rides' },
+        (payload) => {
+          if (!payload.new || typeof (payload.new as { id?: unknown }).id !== 'string') {
+            return;
+          }
+          const updatedRide = mapSupabaseRide(payload.new as SupabaseRideRow);
+          const prevStatus = previousRidesRef.current.get(updatedRide.id);
+          previousRidesRef.current.set(updatedRide.id, updatedRide.status);
 
-        ws.onclose = () => {
-          setIsConnected(false);
-          if (unmounted) return;
-          const delay = Math.min(1500 * Math.pow(1.6, attempt), 12000);
-          attempt += 1;
-          reconnectTimerRef.current = window.setTimeout(() => {
-            void fetchState();
-            connect();
-          }, delay);
-        };
+          // Trigger Sound Beep & Popup Notifications on State Changes!
+          if (payload.eventType === 'INSERT' && updatedRide.status === 'searching') {
+            triggerNotification(
+              '¡Nueva Solicitud de Viaje!',
+              `${updatedRide.passengerName} solicita taxi desde ${updatedRide.origin.address}. Tarifa: $${updatedRide.estimatedFare} MXN`,
+              'new_request',
+              'driver'
+            );
+          } else if (payload.eventType === 'UPDATE' && prevStatus !== updatedRide.status) {
+            if (updatedRide.status === 'en_route') {
+              triggerNotification(
+                '¡Taxi Asignado en Camino!',
+                `Unidad ${updatedRide.assignedUnitNumber} (${updatedRide.driverName}) va en camino por ti.`,
+                'trip_accepted',
+                'passenger'
+              );
+            } else if (updatedRide.status === 'arrived') {
+              triggerNotification(
+                '¡Tu taxi ha llegado!',
+                `La Unidad ${updatedRide.assignedUnitNumber} está esperando afuera de tu domicilio.`,
+                'driver_arrived',
+                'passenger'
+              );
+            } else if (updatedRide.status === 'in_progress') {
+              triggerNotification(
+                'Viaje iniciado',
+                `En camino a tu destino: ${updatedRide.destination.address}`,
+                'trip_started',
+                'passenger'
+              );
+            } else if (updatedRide.status === 'completed') {
+              triggerNotification(
+                'Viaje finalizado',
+                `Llegaste a tu destino. Total en efectivo: $${updatedRide.estimatedFare} MXN. ¡Buen viaje!`,
+                'trip_completed',
+                'all'
+              );
+            } else if (updatedRide.status === 'cancelled') {
+              triggerNotification(
+                'Viaje cancelado',
+                `El viaje con ${updatedRide.passengerName} fue cancelado.`,
+                'trip_cancelled',
+                'all'
+              );
+            }
+          }
 
-        ws.onerror = () => {
-          // Browser will automatically emit onclose after onerror
-        };
-      } catch {
-        setIsConnected(false);
-      }
-    };
+          const existingIndex = stateRef.current.rides.findIndex((r) => r.id === updatedRide.id);
+          const nextRides =
+            existingIndex >= 0
+              ? stateRef.current.rides.map((r) => (r.id === updatedRide.id ? updatedRide : r))
+              : [updatedRide, ...stateRef.current.rides].slice(0, 80);
 
-    connect();
+          commitState({ ...stateRef.current, rides: nextRides });
+        }
+      )
+      .subscribe((status) => {
+        setIsConnected(status === 'SUBSCRIBED');
+      });
 
     return () => {
-      unmounted = true;
-      window.removeEventListener('storage', onStorage);
-      channelRef.current?.close();
-      channelRef.current = null;
-      if (reconnectTimerRef.current) {
-        window.clearTimeout(reconnectTimerRef.current);
-      }
-      wsRef.current?.close();
+      void supabase.removeChannel(channel);
     };
-  }, [fetchState, commitState]);
+  }, [fetchState, commitState, triggerNotification]);
 
+  // Driver registers session (Unidad 1 a 6)
   const registerDriverSession = useCallback(
     async (
       unitNumber: number,
@@ -206,35 +343,12 @@ export function useDispatchSync() {
       driverPhone: string,
       status?: UnitStatus
     ) => {
-      try {
-        const res = await fetch(`/api/units/${unitNumber}/session`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ driverName, driverPhone, status }),
-        });
-        const parsed = await safeParseJson(res);
-        if (parsed.isJson) {
-          if (!parsed.ok) {
-            throw new Error(String(parsed.data?.error || 'No se pudo iniciar sesión en la unidad.'));
-          }
-          if (parsed.data?.state) {
-            commitState(parsed.data.state as DispatchState, true);
-          }
-          return parsed.data;
-        }
-      } catch (err) {
-        if (err instanceof Error && err.message.startsWith('No se pudo')) {
-          throw err;
-        }
-        // Fallback below if /api is unavailable (e.g., static preview or offline PWA)
-      }
-
       const now = Date.now();
+      const resolvedStatus: UnitStatus = status || 'available';
+
+      // 1. Optimistic local state update
       const nextUnits = stateRef.current.units.map((u) => {
         if (u.unitNumber !== unitNumber) return u;
-        const resolvedStatus: UnitStatus = u.activeRideId
-          ? 'busy'
-          : status || (u.status === 'offline' ? 'available' : u.status);
         return {
           ...u,
           driverName,
@@ -243,49 +357,50 @@ export function useDispatchSync() {
           updatedAt: now,
         };
       });
-      const nextState: DispatchState = { ...stateRef.current, units: nextUnits };
-      commitState(nextState, true);
-      return { unit: nextUnits.find((u) => u.unitNumber === unitNumber), state: nextState };
+      commitState({ ...stateRef.current, units: nextUnits });
+
+      // 2. Persist to Supabase
+      if (isSupabaseConfigured) {
+        try {
+          await supabase.from('units').upsert({
+            unit_number: unitNumber,
+            driver_name: driverName,
+            driver_phone: driverPhone,
+            status: resolvedStatus,
+            plate: `TU-${unitNumber}0${unitNumber}`,
+            updated_at: new Date().toISOString(),
+          });
+        } catch (err) {
+          console.warn('Could not upsert unit to Supabase:', err);
+        }
+      }
     },
     [commitState]
   );
 
+  // Driver toggles status (Disponible / Ocupado / Offline)
   const setUnitStatus = useCallback(
     async (unitNumber: number, status: UnitStatus): Promise<void> => {
-      try {
-        const res = await fetch(`/api/units/${unitNumber}/status`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status }),
-        });
-        const parsed = await safeParseJson(res);
-        if (parsed.isJson) {
-          if (!parsed.ok) {
-            throw new Error(String(parsed.data?.error || 'No se pudo actualizar el estado de la unidad.'));
-          }
-          const updatedUnit = parsed.data?.unit as TaxiUnit | undefined;
-          if (updatedUnit) {
-            const nextUnits = stateRef.current.units.map((u) =>
-              u.unitNumber === unitNumber ? updatedUnit : u
-            );
-            commitState({ ...stateRef.current, units: nextUnits }, true);
-          }
-          return;
-        }
-      } catch (err) {
-        if (err instanceof Error && err.message.includes('Finaliza tu viaje')) {
-          throw err;
-        }
-      }
-
       const nextUnits = stateRef.current.units.map((u) =>
         u.unitNumber === unitNumber ? { ...u, status, updatedAt: Date.now() } : u
       );
-      commitState({ ...stateRef.current, units: nextUnits }, true);
+      commitState({ ...stateRef.current, units: nextUnits });
+
+      if (isSupabaseConfigured) {
+        try {
+          await supabase.from('units').update({
+            status,
+            updated_at: new Date().toISOString(),
+          }).eq('unit_number', unitNumber);
+        } catch (err) {
+          console.warn('Could not update status to Supabase:', err);
+        }
+      }
     },
     [commitState]
   );
 
+  // Driver sends live GPS coordinates
   const sendDriverLocation = useCallback(
     async (
       unitNumber: number,
@@ -302,25 +417,29 @@ export function useDispatchSync() {
         updatedAt: Date.now(),
       };
 
-      // Optimistically update local state so driver sees unit pin immediately
       const nextUnits = stateRef.current.units.map((u) =>
         u.unitNumber === unitNumber ? { ...u, location: loc, updatedAt: loc.updatedAt } : u
       );
-      commitState({ ...stateRef.current, units: nextUnits }, true);
+      commitState({ ...stateRef.current, units: nextUnits });
 
-      try {
-        await fetch(`/api/units/${unitNumber}/location`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ lat, lng, heading: loc.heading, accuracy: loc.accuracy }),
-        });
-      } catch {
-        // Optimistic local broadcast already applied
+      if (isSupabaseConfigured) {
+        try {
+          await supabase.from('units').update({
+            lat,
+            lng,
+            heading: loc.heading,
+            accuracy: loc.accuracy,
+            updated_at: new Date().toISOString(),
+          }).eq('unit_number', unitNumber);
+        } catch {
+          // ignore transient throttle
+        }
       }
     },
     [commitState]
   );
 
+  // Passenger creates ride request
   const createRide = useCallback(
     async (payload: {
       passengerId: string;
@@ -332,35 +451,9 @@ export function useDispatchSync() {
       durationMin: number;
       estimatedFare: number;
     }): Promise<Ride> => {
-      try {
-        const res = await fetch('/api/rides', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        const parsed = await safeParseJson(res);
-        if (parsed.isJson) {
-          if (!parsed.ok) {
-            throw new Error(String(parsed.data?.error || 'No se pudo solicitar el viaje.'));
-          }
-          const created = parsed.data?.ride as Ride;
-          const exists = stateRef.current.rides.some((r) => r.id === created.id);
-          if (!exists) {
-            commitState(
-              { ...stateRef.current, rides: [created, ...stateRef.current.rides].slice(0, 120) },
-              true
-            );
-          }
-          return created;
-        }
-      } catch (err) {
-        if (err instanceof Error && err.message.includes('viaje activo')) {
-          throw err;
-        }
-      }
-
-      const fallbackRide: Ride = {
-        id: `ride_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      const rideId = `ride_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const newRide: Ride = {
+        id: rideId,
         passengerId: payload.passengerId,
         passengerName: payload.passengerName,
         passengerPhone: payload.passengerPhone,
@@ -381,54 +474,57 @@ export function useDispatchSync() {
         completedAt: null,
         cancelledAt: null,
       };
-      commitState(
-        { ...stateRef.current, rides: [fallbackRide, ...stateRef.current.rides].slice(0, 120) },
-        true
-      );
-      return fallbackRide;
+
+      // 1. Optimistic local state
+      commitState({
+        ...stateRef.current,
+        rides: [newRide, ...stateRef.current.rides].slice(0, 80),
+      });
+
+      // 2. Insert into Supabase
+      if (isSupabaseConfigured) {
+        try {
+          const { error } = await supabase.from('rides').insert({
+            id: newRide.id,
+            passenger_id: newRide.passengerId,
+            passenger_name: newRide.passengerName,
+            passenger_phone: newRide.passengerPhone,
+            origin_address: newRide.origin.address,
+            origin_lat: newRide.origin.lat,
+            origin_lng: newRide.origin.lng,
+            destination_address: newRide.destination.address,
+            destination_lat: newRide.destination.lat,
+            destination_lng: newRide.destination.lng,
+            distance_km: newRide.distanceKm,
+            duration_min: newRide.durationMin,
+            estimated_fare: newRide.estimatedFare,
+            status: 'searching',
+            rejected_by_units: [],
+            created_at: new Date().toISOString(),
+          });
+
+          if (error) {
+            console.warn('Supabase ride insert note (verify table created via SQL editor):', error);
+          }
+        } catch (err) {
+          console.warn('Could not insert ride to Supabase:', err);
+        }
+      }
+
+      return newRide;
     },
     [commitState]
   );
 
+  // Driver accepts searching ride
   const acceptRide = useCallback(
     async (rideId: string, unitNumber: number, driverName: string, driverPhone: string) => {
-      try {
-        const res = await fetch(`/api/rides/${rideId}/accept`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ unitNumber, driverName, driverPhone }),
-        });
-        const parsed = await safeParseJson(res);
-        if (parsed.isJson) {
-          if (!parsed.ok) {
-            throw new Error(String(parsed.data?.error || 'No se pudo aceptar el viaje.'));
-          }
-          const updatedRide = parsed.data?.ride as Ride;
-          const updatedUnit = parsed.data?.unit as TaxiUnit | undefined;
-          commitState(
-            {
-              units: updatedUnit
-                ? stateRef.current.units.map((u) =>
-                    u.unitNumber === unitNumber ? updatedUnit : u
-                  )
-                : stateRef.current.units,
-              rides: stateRef.current.rides.map((r) => (r.id === rideId ? updatedRide : r)),
-            },
-            true
-          );
-          return updatedRide;
-        }
-      } catch (err) {
-        if (err instanceof Error && err.message.includes('ya fue tomado')) {
-          throw err;
-        }
-      }
-
       const now = Date.now();
-      let acceptedRide: Ride | null = null;
+      let accepted: Ride | null = null;
+
       const nextRides = stateRef.current.rides.map((r) => {
         if (r.id !== rideId) return r;
-        acceptedRide = {
+        accepted = {
           ...r,
           status: 'en_route',
           assignedUnitNumber: unitNumber,
@@ -436,93 +532,79 @@ export function useDispatchSync() {
           driverPhone,
           acceptedAt: now,
         };
-        return acceptedRide;
+        return accepted;
       });
+
       const nextUnits = stateRef.current.units.map((u) =>
         u.unitNumber === unitNumber
           ? { ...u, driverName, driverPhone, status: 'busy' as UnitStatus, activeRideId: rideId, updatedAt: now }
           : u
       );
-      commitState({ units: nextUnits, rides: nextRides }, true);
-      if (!acceptedRide) throw new Error('Viaje no encontrado.');
-      return acceptedRide;
+
+      commitState({ units: nextUnits, rides: nextRides });
+
+      if (isSupabaseConfigured) {
+        try {
+          await Promise.all([
+            supabase.from('rides').update({
+              status: 'en_route',
+              assigned_unit_number: unitNumber,
+              driver_name: driverName,
+              driver_phone: driverPhone,
+              accepted_at: new Date().toISOString(),
+            }).eq('id', rideId),
+            supabase.from('units').update({
+              status: 'busy',
+              active_ride_id: rideId,
+              driver_name: driverName,
+              driver_phone: driverPhone,
+              updated_at: new Date().toISOString(),
+            }).eq('unit_number', unitNumber),
+          ]);
+        } catch (err) {
+          console.warn('Could not accept ride in Supabase:', err);
+        }
+      }
+
+      if (!accepted) throw new Error('Viaje no encontrado');
+      return accepted;
     },
     [commitState]
   );
 
+  // Driver rejects ride
   const rejectRide = useCallback(
     async (rideId: string, unitNumber: number) => {
-      try {
-        const res = await fetch(`/api/rides/${rideId}/reject`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ unitNumber }),
-        });
-        const parsed = await safeParseJson(res);
-        if (parsed.isJson && parsed.ok && parsed.data?.ride) {
-          const updated = parsed.data.ride as Ride;
-          commitState(
-            {
-              ...stateRef.current,
-              rides: stateRef.current.rides.map((r) => (r.id === rideId ? updated : r)),
-            },
-            true
-          );
-          return;
-        }
-      } catch {
-        // fallback locally
-      }
-
       const nextRides = stateRef.current.rides.map((r) =>
         r.id === rideId && !r.rejectedByUnits.includes(unitNumber)
           ? { ...r, rejectedByUnits: [...r.rejectedByUnits, unitNumber] }
           : r
       );
-      commitState({ ...stateRef.current, rides: nextRides }, true);
+      commitState({ ...stateRef.current, rides: nextRides });
+
+      if (isSupabaseConfigured) {
+        try {
+          const target = nextRides.find((r) => r.id === rideId);
+          if (target) {
+            await supabase
+              .from('rides')
+              .update({ rejected_by_units: target.rejectedByUnits })
+              .eq('id', rideId);
+          }
+        } catch {
+          // ignore
+        }
+      }
     },
     [commitState]
   );
 
+  // Driver advances trip status (arrived -> in_progress -> completed)
   const updateRideStatus = useCallback(
     async (rideId: string, unitNumber: number, status: RideStatus) => {
-      try {
-        const res = await fetch(`/api/rides/${rideId}/status`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ unitNumber, status }),
-        });
-        const parsed = await safeParseJson(res);
-        if (parsed.isJson) {
-          if (!parsed.ok) {
-            throw new Error(String(parsed.data?.error || 'No se pudo actualizar el estado del viaje.'));
-          }
-          const updatedRide = parsed.data?.ride as Ride;
-          const nextUnits =
-            status === 'completed'
-              ? stateRef.current.units.map((u) =>
-                  u.unitNumber === unitNumber && u.activeRideId === rideId
-                    ? { ...u, activeRideId: null, status: 'available' as UnitStatus, updatedAt: Date.now() }
-                    : u
-                )
-              : stateRef.current.units;
-          commitState(
-            {
-              units: nextUnits,
-              rides: stateRef.current.rides.map((r) => (r.id === rideId ? updatedRide : r)),
-            },
-            true
-          );
-          return updatedRide;
-        }
-      } catch (err) {
-        if (err instanceof Error && err.message.includes('Transición')) {
-          throw err;
-        }
-      }
-
       const now = Date.now();
       let updated: Ride | null = null;
+
       const nextRides = stateRef.current.rides.map((r) => {
         if (r.id !== rideId) return r;
         updated = {
@@ -534,6 +616,7 @@ export function useDispatchSync() {
         };
         return updated;
       });
+
       const nextUnits =
         status === 'completed'
           ? stateRef.current.units.map((u) =>
@@ -542,67 +625,116 @@ export function useDispatchSync() {
                 : u
             )
           : stateRef.current.units;
-      commitState({ units: nextUnits, rides: nextRides }, true);
-      if (!updated) throw new Error('Viaje no encontrado.');
+
+      commitState({ units: nextUnits, rides: nextRides });
+
+      if (isSupabaseConfigured) {
+        try {
+          const updates: Record<string, unknown> = { status };
+          if (status === 'arrived') updates.arrived_at = new Date().toISOString();
+          if (status === 'in_progress') updates.started_at = new Date().toISOString();
+          if (status === 'completed') updates.completed_at = new Date().toISOString();
+
+          await supabase.from('rides').update(updates).eq('id', rideId);
+
+          if (status === 'completed') {
+            await supabase.from('units').update({
+              active_ride_id: null,
+              status: 'available',
+              updated_at: new Date().toISOString(),
+            }).eq('unit_number', unitNumber);
+          }
+        } catch (err) {
+          console.warn('Could not update ride status in Supabase:', err);
+        }
+      }
+
+      if (!updated) throw new Error('Viaje no encontrado');
       return updated;
     },
     [commitState]
   );
 
+  // Passenger cancels ride
   const cancelRide = useCallback(
     async (rideId: string) => {
-      try {
-        const res = await fetch(`/api/rides/${rideId}/cancel`, {
-          method: 'POST',
-        });
-        const parsed = await safeParseJson(res);
-        if (parsed.isJson) {
-          if (!parsed.ok) {
-            throw new Error(String(parsed.data?.error || 'No se pudo cancelar el viaje.'));
-          }
-          const cancelledRide = parsed.data?.ride as Ride;
-          const nextUnits = stateRef.current.units.map((u) =>
-            u.activeRideId === rideId
-              ? { ...u, activeRideId: null, status: 'available' as UnitStatus, updatedAt: Date.now() }
-              : u
-          );
-          commitState(
-            {
-              units: nextUnits,
-              rides: stateRef.current.rides.map((r) => (r.id === rideId ? cancelledRide : r)),
-            },
-            true
-          );
-          return cancelledRide;
-        }
-      } catch (err) {
-        if (err instanceof Error && err.message.includes('No es posible cancelar')) {
-          throw err;
-        }
-      }
-
       const now = Date.now();
       let cancelled: Ride | null = null;
+
       const nextRides = stateRef.current.rides.map((r) => {
         if (r.id !== rideId) return r;
         cancelled = { ...r, status: 'cancelled', cancelledAt: now };
         return cancelled;
       });
-      const nextUnits = stateRef.current.units.map((u) =>
-        u.activeRideId === rideId
-          ? { ...u, activeRideId: null, status: 'available' as UnitStatus, updatedAt: now }
-          : u
-      );
-      commitState({ units: nextUnits, rides: nextRides }, true);
-      if (!cancelled) throw new Error('Viaje no encontrado.');
+
+      const assignedUnit = cancelled ? (cancelled as Ride).assignedUnitNumber : null;
+      const nextUnits = assignedUnit
+        ? stateRef.current.units.map((u) =>
+            u.unitNumber === assignedUnit
+              ? { ...u, activeRideId: null, status: 'available' as UnitStatus, updatedAt: now }
+              : u
+          )
+        : stateRef.current.units;
+
+      commitState({ units: nextUnits, rides: nextRides });
+
+      if (isSupabaseConfigured) {
+        try {
+          await supabase.from('rides').update({
+            status: 'cancelled',
+            cancelled_at: new Date().toISOString(),
+          }).eq('id', rideId);
+
+          if (assignedUnit) {
+            await supabase.from('units').update({
+              active_ride_id: null,
+              status: 'available',
+              updated_at: new Date().toISOString(),
+            }).eq('unit_number', assignedUnit);
+          }
+        } catch (err) {
+          console.warn('Could not cancel ride in Supabase:', err);
+        }
+      }
+
+      if (!cancelled) throw new Error('Viaje no encontrado');
       return cancelled;
     },
     [commitState]
   );
 
+  const markAllAsRead = useCallback(() => {
+    setNotifications((prev) => {
+      const next = prev.map((n) => ({ ...n, read: true }));
+      try {
+        localStorage.setItem(NOTIFICATIONS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const clearNotifications = useCallback(() => {
+    setNotifications([]);
+    try {
+      localStorage.removeItem(NOTIFICATIONS_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const unreadCount = notifications.filter((n) => !n.read).length;
+
   return {
     state,
     isConnected,
+    notifications,
+    unreadCount,
+    toastNotification,
+    dismissToast: () => setToastNotification(null),
+    markAllAsRead,
+    clearNotifications,
     refresh: fetchState,
     registerDriverSession,
     setUnitStatus,

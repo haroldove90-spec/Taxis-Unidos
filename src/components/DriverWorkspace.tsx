@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Crosshair,
   History,
+  Inbox,
   Loader2,
   MapPin,
   MessageCircle,
@@ -17,7 +18,11 @@ import {
 import { AppShell, type NavItem } from './AppShell';
 import { RideStatusTracker } from './RideStatusTracker';
 import { DEFAULT_MAP_CENTER, TaxiLiveMap } from './TaxiLiveMap';
+import { NotificationsView } from './NotificationsView';
+import { NotificationToast } from './NotificationToast';
 import { useGeolocation, type GeolocationFix } from '../hooks/useGeolocation';
+import type { AppNotification } from '../lib/notifications';
+
 import {
   FARE_CONFIG,
   RIDE_STATUS_LABELS,
@@ -32,6 +37,12 @@ import {
 interface DriverWorkspaceProps {
   profile: DriverProfile;
   state: DispatchState;
+  notifications: AppNotification[];
+  unreadNotificationsCount: number;
+  toastNotification: AppNotification | null;
+  onDismissToast: () => void;
+  onMarkAllNotificationsRead: () => void;
+  onClearNotifications: () => void;
   onSwitchUnit: (next: DriverProfile) => Promise<void>;
   onSetUnitStatus: (unitNumber: number, status: UnitStatus) => Promise<void>;
   onSendLocation: (
@@ -72,6 +83,12 @@ function formatTime(ts: number): string {
 export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
   profile,
   state,
+  notifications,
+  unreadNotificationsCount,
+  toastNotification,
+  onDismissToast,
+  onMarkAllNotificationsRead,
+  onClearNotifications,
   onSwitchUnit,
   onSetUnitStatus,
   onSendLocation,
@@ -80,7 +97,7 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
   onUpdateRideStatus,
   onLogout,
 }) => {
-  const [activeTab, setActiveTab] = useState<'panel' | 'requests' | 'history' | 'unit'>('panel');
+  const [activeTab, setActiveTab] = useState<'panel' | 'requests' | 'notifications' | 'history' | 'unit'>('panel');
   const [gpsEnabled, setGpsEnabled] = useState(true);
   const [gpsNotice, setGpsNotice] = useState('');
   const [actionError, setActionError] = useState('');
@@ -229,8 +246,14 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
     {
       id: 'requests',
       label: 'Solicitudes',
-      icon: Bell,
+      icon: Inbox,
       badgeCount: myUnit?.status === 'available' ? incomingRequests.length : 0,
+    },
+    {
+      id: 'notifications',
+      label: 'Notificaciones',
+      icon: Bell,
+      badgeCount: unreadNotificationsCount > 0 ? unreadNotificationsCount : undefined,
     },
     { id: 'history', label: 'Historial', icon: History },
     { id: 'unit', label: 'Mi Unidad', icon: Car },
@@ -266,6 +289,12 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
       onSelectTab={(id) => setActiveTab(id as typeof activeTab)}
       onLogout={onLogout}
     >
+      <NotificationToast
+        notification={toastNotification}
+        onDismiss={onDismissToast}
+        onClick={() => setActiveTab('notifications')}
+      />
+
       {activeTab === 'panel' && (
         <div className="flex-1 flex flex-col lg:grid lg:grid-cols-[440px_1fr] w-full lg:h-[calc(100vh-3.5rem)]">
           {/* Live Map (Bounded cleanly on Mobile/Tablet so it NEVER overlaps controls) */}
@@ -684,6 +713,15 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {activeTab === 'notifications' && (
+        <NotificationsView
+          notifications={notifications}
+          onMarkAllAsRead={onMarkAllNotificationsRead}
+          onClearAll={onClearNotifications}
+          userRole="driver"
+        />
       )}
 
       {activeTab === 'history' && (

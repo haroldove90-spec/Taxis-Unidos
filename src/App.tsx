@@ -167,6 +167,12 @@ export default function App() {
         <PassengerWorkspace
           profile={passengerProfile}
           state={dispatch.state}
+          notifications={dispatch.notifications}
+          unreadNotificationsCount={dispatch.unreadCount}
+          toastNotification={dispatch.toastNotification}
+          onDismissToast={dispatch.dismissToast}
+          onMarkAllNotificationsRead={dispatch.markAllAsRead}
+          onClearNotifications={dispatch.clearNotifications}
           onUpdateProfile={handleUpdatePassenger}
           onCreateRide={dispatch.createRide}
           onCancelRide={dispatch.cancelRide}
@@ -176,6 +182,12 @@ export default function App() {
         <DriverWorkspace
           profile={driverProfile}
           state={dispatch.state}
+          notifications={dispatch.notifications}
+          unreadNotificationsCount={dispatch.unreadCount}
+          toastNotification={dispatch.toastNotification}
+          onDismissToast={dispatch.dismissToast}
+          onMarkAllNotificationsRead={dispatch.markAllAsRead}
+          onClearNotifications={dispatch.clearNotifications}
           onSwitchUnit={handleEnterDriver}
           onSetUnitStatus={dispatch.setUnitStatus}
           onSendLocation={dispatch.sendDriverLocation}

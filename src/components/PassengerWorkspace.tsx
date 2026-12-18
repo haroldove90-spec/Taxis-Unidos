@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
+  Bell,
   Car,
   CheckCircle2,
   Clock,
@@ -16,7 +17,11 @@ import { AppShell, type NavItem } from './AppShell';
 import { PlaceSearchInput } from './PlaceSearchInput';
 import { RideStatusTracker } from './RideStatusTracker';
 import { DEFAULT_MAP_CENTER, TaxiLiveMap } from './TaxiLiveMap';
+import { NotificationsView } from './NotificationsView';
+import { NotificationToast } from './NotificationToast';
 import type { RouteMetrics } from './RouteLayer';
+import type { AppNotification } from '../lib/notifications';
+
 import { useGeolocation, type GeolocationFix } from '../hooks/useGeolocation';
 import {
   calculateFixedFare,
@@ -35,6 +40,12 @@ const DEFAULT_DISPATCH_WA =
 interface PassengerWorkspaceProps {
   profile: PassengerProfile;
   state: DispatchState;
+  notifications: AppNotification[];
+  unreadNotificationsCount: number;
+  toastNotification: AppNotification | null;
+  onDismissToast: () => void;
+  onMarkAllNotificationsRead: () => void;
+  onClearNotifications: () => void;
   onUpdateProfile: (next: PassengerProfile) => void;
   onCreateRide: (payload: {
     passengerId: string;
@@ -66,12 +77,18 @@ function formatTime(ts: number): string {
 export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
   profile,
   state,
+  notifications,
+  unreadNotificationsCount,
+  toastNotification,
+  onDismissToast,
+  onMarkAllNotificationsRead,
+  onClearNotifications,
   onUpdateProfile,
   onCreateRide,
   onCancelRide,
   onLogout,
 }) => {
-  const [activeTab, setActiveTab] = useState<'ride' | 'history' | 'whatsapp' | 'profile'>('ride');
+  const [activeTab, setActiveTab] = useState<'ride' | 'history' | 'notifications' | 'whatsapp' | 'profile'>('ride');
 
   // Origin & Destination state
   const [originText, setOriginText] = useState('');
@@ -300,6 +317,12 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
   const navItems: NavItem[] = [
     { id: 'ride', label: 'Pedir Taxi', icon: Navigation },
     { id: 'history', label: 'Mis Viajes', icon: History },
+    {
+      id: 'notifications',
+      label: 'Notificaciones',
+      icon: Bell,
+      badgeCount: unreadNotificationsCount > 0 ? unreadNotificationsCount : undefined,
+    },
     { id: 'whatsapp', label: 'WhatsApp', icon: MessageCircle },
     { id: 'profile', label: 'Perfil', icon: User },
   ];
@@ -327,6 +350,12 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
       onSelectTab={(id) => setActiveTab(id as typeof activeTab)}
       onLogout={onLogout}
     >
+      <NotificationToast
+        notification={toastNotification}
+        onDismiss={onDismissToast}
+        onClick={() => setActiveTab('notifications')}
+      />
+
       {activeTab === 'ride' && (
         <div className="flex-1 flex flex-col lg:grid lg:grid-cols-[430px_1fr] w-full lg:h-[calc(100vh-3.5rem)]">
           {/* Map Area (Bounded cleanly on Mobile/Tablet so it NEVER overlaps content below) */}
@@ -766,6 +795,15 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {activeTab === 'notifications' && (
+        <NotificationsView
+          notifications={notifications}
+          onMarkAllAsRead={onMarkAllNotificationsRead}
+          onClearAll={onClearNotifications}
+          userRole="passenger"
+        />
       )}
 
       {activeTab === 'whatsapp' && (
