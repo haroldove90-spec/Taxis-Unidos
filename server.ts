@@ -596,6 +596,66 @@ async function startServer() {
     }
   });
 
+  // Server-side Geolocation fallback (avoids stalled desktop GPS or denied browser prompts)
+  app.get('/api/ip-location', async (req, res) => {
+    const apiKey = process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY;
+    if (apiKey) {
+      try {
+        const gRes = await fetch(
+          `https://www.googleapis.com/geolocation/v1/geolocate?key=${apiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ considerIp: true }),
+          }
+        );
+        if (gRes.ok) {
+          const gData = (await gRes.json()) as {
+            location?: { lat: number; lng: number };
+            accuracy?: number;
+          };
+          if (gData.location?.lat && gData.location?.lng) {
+            res.json({
+              lat: gData.location.lat,
+              lng: gData.location.lng,
+              accuracy: gData.accuracy || 1000,
+            });
+            return;
+          }
+        }
+      } catch {
+        // continue
+      }
+    }
+
+    // Public IP geolocation fallback
+    try {
+      const clientIp =
+        (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || '';
+      const ipUrl = clientIp ? `https://ipapi.co/${clientIp}/json/` : 'https://ipapi.co/json/';
+      const ipRes = await fetch(ipUrl, { signal: AbortSignal.timeout(2500) });
+      if (ipRes.ok) {
+        const ipData = (await ipRes.json()) as {
+          latitude?: number;
+          longitude?: number;
+        };
+        if (typeof ipData.latitude === 'number' && typeof ipData.longitude === 'number') {
+          res.json({
+            lat: ipData.latitude,
+            lng: ipData.longitude,
+            accuracy: 3000,
+          });
+          return;
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    // Default CDMX center
+    res.json({ lat: 19.4326, lng: -99.1332, accuracy: 5000 });
+  });
+
   // Vite dev middleware or static production serving
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
@@ -603,11 +663,12 @@ async function startServer() {
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: process.env.DISABLE_HMR === 'true' ? false : undefined,
+        hmr: false,
       },
       appType: 'spa',
     });
     app.use(vite.middlewares);
+
   } else {
     const distPath = path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));

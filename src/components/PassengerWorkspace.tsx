@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   Car,
@@ -217,6 +217,15 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
     onFix: handlePassengerGpsFix,
   });
 
+  // Guarantee origin auto-fill & map auto-center when location fix resolves
+  useEffect(() => {
+    if (geo.position && !autoFilledOriginRef.current && !userEditedOriginRef.current) {
+      autoFilledOriginRef.current = true;
+      setMapCenter({ lat: geo.position.lat, lng: geo.position.lng });
+      void applyOriginFromCoords(geo.position.lat, geo.position.lng);
+    }
+  }, [geo.position, applyOriginFromCoords]);
+
   const handleUseCurrentLocation = useCallback(() => {
     setRequestError('');
     userEditedOriginRef.current = false;
@@ -226,6 +235,7 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
     }
     geo.requestNow();
   }, [geo, applyOriginFromCoords]);
+
 
   const handleMapClick = useCallback(
     async (point: GeoPoint) => {

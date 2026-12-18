@@ -33,20 +33,43 @@ interface TaxiLiveMapProps {
 const CameraController: React.FC<{
   target: GeoPoint | null | undefined;
   nonce: number;
-}> = ({ target, nonce }) => {
+  center: GeoPoint;
+  userLocation: GeoPoint | null;
+}> = ({ target, nonce, center, userLocation }) => {
   const map = useMap();
   const lastNonceRef = useRef(0);
+  const initialCenteredRef = useRef(false);
 
   useEffect(() => {
-    if (!map || !target) return;
-    if (nonce === 0 || nonce === lastNonceRef.current) return;
-    lastNonceRef.current = nonce;
-    map.panTo(target);
-    const currentZoom = map.getZoom();
-    if (currentZoom && currentZoom < 15) {
-      map.setZoom(16);
+    if (!map) return;
+
+    // 1. Explicit pan requests via focusNonce
+    if (target && nonce > 0 && nonce !== lastNonceRef.current) {
+      lastNonceRef.current = nonce;
+      map.panTo(target);
+      const currentZoom = map.getZoom();
+      if (!currentZoom || currentZoom < 15) {
+        map.setZoom(16);
+      }
+      return;
     }
-  }, [map, target, nonce]);
+
+    // 2. Initial automatic pan as soon as user's location is resolved
+    if (!initialCenteredRef.current) {
+      const liveTarget =
+        userLocation ||
+        (center.lat !== DEFAULT_MAP_CENTER.lat || center.lng !== DEFAULT_MAP_CENTER.lng ? center : null) ||
+        target;
+      if (liveTarget) {
+        initialCenteredRef.current = true;
+        map.panTo(liveTarget);
+        const currentZoom = map.getZoom();
+        if (!currentZoom || currentZoom < 15) {
+          map.setZoom(16);
+        }
+      }
+    }
+  }, [map, target, nonce, center, userLocation]);
 
   return null;
 };
@@ -100,7 +123,13 @@ export const TaxiLiveMap: React.FC<TaxiLiveMapProps> = ({
         onClick={handleMapClick}
         className="w-full h-full"
       >
-        <CameraController target={focusTarget} nonce={focusNonce} />
+        <CameraController
+          target={focusTarget}
+          nonce={focusNonce}
+          center={center}
+          userLocation={userLocation}
+        />
+
 
         {/* Route Polyline (Modern Routes API) */}
         <RouteLayer

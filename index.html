@@ -3,7 +3,24 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <script>
+      // Suppress benign iframe HMR WebSocket errors in dev container
+      window.addEventListener('error', function (e) {
+        if (e && e.message && (e.message.indexOf('WebSocket') !== -1 || e.message.indexOf('@vite/client') !== -1)) {
+          e.stopImmediatePropagation();
+          e.preventDefault();
+        }
+      }, true);
+      window.addEventListener('unhandledrejection', function (e) {
+        var reason = e && (e.reason && (e.reason.message || String(e.reason)));
+        if (reason && (reason.indexOf('WebSocket') !== -1 || reason.indexOf('@vite/client') !== -1)) {
+          e.stopImmediatePropagation();
+          e.preventDefault();
+        }
+      });
+    </script>
     <title>Taxis Unidos</title>
+
     <meta
       name="description"
       content="Aplicación de solicitud y rastreo de taxis en tiempo real para pasajeros y choferes de Grupo Taxis Unidos."

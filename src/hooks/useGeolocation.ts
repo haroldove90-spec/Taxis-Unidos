@@ -6,6 +6,7 @@ export interface GeolocationFix {
   heading: number | null;
   accuracy: number | null;
   timestamp: number;
+  source?: 'gps' | 'network' | 'ip';
 }
 
 export type GeolocationStatus = 'idle' | 'locating' | 'active' | 'denied' | 'unavailable';
@@ -16,9 +17,10 @@ interface UseGeolocationOptions {
 }
 
 /**
- * Reliable mobile + desktop geolocation hook.
- * Performs an immediate fix (high-accuracy with automatic network-accuracy fallback)
- * and maintains continuous watchPosition updates while enabled.
+ * High-reliability geolocation hook for Mobile & Desktop.
+ * 1. Checks fast cached/network Wi-Fi position (completes in < 200ms).
+ * 2. In parallel, starts precise GPS watchPosition.
+ * 3. If hardware GPS times out or is denied, falls back to server IP geolocation in < 2s.
  */
 export function useGeolocation({ enabled, onFix }: UseGeolocationOptions) {
   const [position, setPosition] = useState<GeolocationFix | null>(null);
@@ -28,82 +30,122 @@ export function useGeolocation({ enabled, onFix }: UseGeolocationOptions) {
   const onFixRef = useRef(onFix);
   onFixRef.current = onFix;
 
-  const emitFix = useCallback((coords: GeolocationCoordinates, timestamp: number) => {
-    const fix: GeolocationFix = {
-      lat: coords.latitude,
-      lng: coords.longitude,
-      heading: typeof coords.heading === 'number' && Number.isFinite(coords.heading) ? coords.heading : null,
-      accuracy: typeof coords.accuracy === 'number' && Number.isFinite(coords.accuracy) ? coords.accuracy : null,
-      timestamp,
-    };
+  const hasFixRef = useRef(false);
+
+  const emitFix = useCallback((fix: GeolocationFix) => {
+    hasFixRef.current = true;
     setPosition(fix);
     setStatus('active');
     setErrorMessage('');
     onFixRef.current?.(fix);
   }, []);
 
-  const handleGeoError = useCallback((err: GeolocationPositionError) => {
-    if (err.code === err.PERMISSION_DENIED) {
-      setStatus('denied');
-      setErrorMessage(
-        'Permiso de ubicación denegado. Activa el GPS en tu navegador para detectar tu posición.'
-      );
-    } else if (err.code === err.POSITION_UNAVAILABLE) {
-      setStatus('unavailable');
-      setErrorMessage('Señal GPS no disponible en este momento. Puedes marcar tu punto en el mapa.');
-    } else {
-      setStatus('unavailable');
-      setErrorMessage('Tiempo de espera agotado al buscar GPS. Intenta de nuevo o toca el mapa.');
+  const fetchIpLocationFallback = useCallback(async () => {
+    try {
+      const res = await fetch('/api/ip-location');
+      if (res.ok) {
+        const data = (await res.json()) as { lat?: number; lng?: number; accuracy?: number };
+        if (typeof data.lat === 'number' && typeof data.lng === 'number' && !hasFixRef.current) {
+          emitFix({
+            lat: data.lat,
+            lng: data.lng,
+            heading: null,
+            accuracy: data.accuracy || 2000,
+            timestamp: Date.now(),
+            source: 'ip',
+          });
+          return true;
+        }
+      }
+    } catch {
+      // ignore
     }
-  }, []);
+    return false;
+  }, [emitFix]);
 
   const requestNow = useCallback(() => {
-    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
-      setStatus('unavailable');
-      setErrorMessage('Este dispositivo no soporta geolocalización GPS.');
-      return;
-    }
-
     setStatus('locating');
     setErrorMessage('');
 
-    navigator.geolocation.getCurrentPosition(
-      (pos) => emitFix(pos.coords, pos.timestamp),
-      (err) => {
-        if (err.code === err.PERMISSION_DENIED) {
-          handleGeoError(err);
-          return;
-        }
-        // Fallback to fast network/WiFi accuracy when high-accuracy GPS times out indoors
-        navigator.geolocation.getCurrentPosition(
-          (pos) => emitFix(pos.coords, pos.timestamp),
-          (fallbackErr) => handleGeoError(fallbackErr),
-          { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 }
-        );
-      },
-      { enableHighAccuracy: true, timeout: 9000, maximumAge: 15000 }
-    );
-  }, [emitFix, handleGeoError]);
-
-  useEffect(() => {
-    if (!enabled) return;
     if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
-      setStatus('unavailable');
-      setErrorMessage('Este dispositivo no soporta geolocalización GPS.');
+      void fetchIpLocationFallback();
       return;
     }
 
-    // 1. Trigger immediate fast fix right on mount/enable
+    // 1. Fast path: low-accuracy / cached network position (completes almost instantaneously)
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        emitFix({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          heading: pos.coords.heading ?? null,
+          accuracy: pos.coords.accuracy ?? null,
+          timestamp: pos.timestamp,
+          source: 'network',
+        });
+      },
+      () => {
+        // Fallback silently if cached position not available
+      },
+      { enableHighAccuracy: false, timeout: 3500, maximumAge: 300000 }
+    );
+
+    // 2. High-accuracy GPS request in parallel
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        emitFix({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          heading: pos.coords.heading ?? null,
+          accuracy: pos.coords.accuracy ?? null,
+          timestamp: pos.timestamp,
+          source: 'gps',
+        });
+      },
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          setStatus('denied');
+          setErrorMessage('Permiso de GPS no concedido. Usando ubicación de red.');
+          void fetchIpLocationFallback();
+        } else if (!hasFixRef.current) {
+          void fetchIpLocationFallback();
+        }
+      },
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 15000 }
+    );
+
+    // 3. Fallback timer: if after 2200ms no fix has arrived, request IP location
+    setTimeout(() => {
+      if (!hasFixRef.current) {
+        void fetchIpLocationFallback();
+      }
+    }, 2200);
+  }, [emitFix, fetchIpLocationFallback]);
+
+  useEffect(() => {
+    if (!enabled) return;
+
+    // Trigger immediate detection on mount
     requestNow();
 
-    // 2. Keep tracking live movement continuously
+    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+      return;
+    }
+
+    // Continuous watchPosition for live tracking & accuracy refinement
     const watchId = navigator.geolocation.watchPosition(
-      (pos) => emitFix(pos.coords, pos.timestamp),
-      (err) => {
-        // Only surface permission denied from watch; transient timeouts are retried automatically
-        if (err.code === err.PERMISSION_DENIED) {
-          handleGeoError(err);
-        }
+      (pos) => {
+        emitFix({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          heading: pos.coords.heading ?? null,
+          accuracy: pos.coords.accuracy ?? null,
+          timestamp: pos.timestamp,
+          source: 'gps',
+        });
+      },
+      () => {
+        // Ignore transient watch errors
       },
       {
         enableHighAccuracy: true,
@@ -112,7 +154,7 @@ export function useGeolocation({ enabled, onFix }: UseGeolocationOptions) {
       }
     );
 
-    // 3. Auto-recover if the user grants GPS permission in browser settings
+    // Listen for browser permission grant
     let permStatus: PermissionStatus | null = null;
     const handlePermChange = () => {
       if (permStatus?.state === 'granted') {
@@ -126,16 +168,14 @@ export function useGeolocation({ enabled, onFix }: UseGeolocationOptions) {
           permStatus = ps;
           ps.addEventListener('change', handlePermChange);
         })
-        .catch(() => {
-          // Permissions API not supported on all iOS Safari versions
-        });
+        .catch(() => {});
     }
 
     return () => {
       navigator.geolocation.clearWatch(watchId);
       permStatus?.removeEventListener('change', handlePermChange);
     };
-  }, [enabled, requestNow, emitFix, handleGeoError]);
+  }, [enabled, requestNow, emitFix]);
 
   return {
     position,

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Car, KeyRound, Lock, User, X } from 'lucide-react';
+import { Car, Eye, EyeOff, User, X } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
+
 import { verifyDriverCredentials } from '../lib/auth';
 import type { DriverProfile, PassengerProfile, TaxiUnit } from '../types';
 
@@ -319,13 +320,19 @@ export const RoleSelectorScreen: React.FC<RoleSelectorScreenProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-neutral-500 hover:text-black cursor-pointer text-xs font-semibold"
-                    aria-label={showPassword ? 'Ocultar clave' : 'Mostrar clave'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg text-neutral-500 hover:text-black cursor-pointer transition-colors"
+                    aria-label={showPassword ? 'Ocultar contraseña' : 'Ver contraseña'}
+                    title={showPassword ? 'Ocultar contraseña' : 'Ver contraseña'}
                   >
-                    {showPassword ? <KeyRound className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+                    {showPassword ? (
+                      <EyeOff className="w-5 h-5 text-neutral-600" />
+                    ) : (
+                      <Eye className="w-5 h-5 text-neutral-500 hover:text-black" />
+                    )}
                   </button>
                 </div>
               </div>
+
 
               {dError && (
                 <p role="alert" className="text-sm font-medium text-[#EB2026] bg-[#EB2026]/10 p-2.5 rounded-xl border border-[#EB2026]/20">
