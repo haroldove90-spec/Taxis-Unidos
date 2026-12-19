@@ -204,6 +204,7 @@ export default function App() {
           onMarkAllNotificationsRead={dispatch.markAllAsRead}
           onClearNotifications={dispatch.clearNotifications}
           onUpdateProfile={handleUpdateDriver}
+          onUpdateAppSettings={dispatch.updateAppSettings}
           onSetUnitStatus={dispatch.setUnitStatus}
           onSendLocation={dispatch.sendDriverLocation}
           onAcceptRide={dispatch.acceptRide}

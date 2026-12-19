@@ -13,6 +13,7 @@ import {
   Navigation,
   Phone,
   Power,
+  Sliders,
   User,
   X,
 } from 'lucide-react';
@@ -21,11 +22,13 @@ import { RideStatusTracker } from './RideStatusTracker';
 import { DEFAULT_MAP_CENTER, TaxiLiveMap } from './TaxiLiveMap';
 import { NotificationsView } from './NotificationsView';
 import { NotificationToast } from './NotificationToast';
+import { AdminFareSettingsView } from './AdminFareSettingsView';
 import { useGeolocation, type GeolocationFix } from '../hooks/useGeolocation';
 import type { AppNotification } from '../lib/notifications';
 import {
   FARE_CONFIG,
   RIDE_STATUS_LABELS,
+  type AppFareSettings,
   type DispatchState,
   type DriverProfile,
   type GeoPoint,
@@ -44,6 +47,7 @@ interface DriverWorkspaceProps {
   onMarkAllNotificationsRead: () => void;
   onClearNotifications: () => void;
   onUpdateProfile: (next: DriverProfile) => Promise<void>;
+  onUpdateAppSettings?: (patch: Partial<AppFareSettings>) => Promise<AppFareSettings>;
   onSetUnitStatus: (unitNumber: number, status: UnitStatus) => Promise<void>;
 
   onSendLocation: (
@@ -91,6 +95,7 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
   onMarkAllNotificationsRead,
   onClearNotifications,
   onUpdateProfile,
+  onUpdateAppSettings,
   onSetUnitStatus,
   onSendLocation,
   onAcceptRide,
@@ -98,7 +103,10 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
   onUpdateRideStatus,
   onLogout,
 }) => {
-  const [activeTab, setActiveTab] = useState<'panel' | 'requests' | 'notifications' | 'history' | 'profile'>('panel');
+  const [activeTab, setActiveTab] = useState<
+    'panel' | 'requests' | 'notifications' | 'history' | 'profile' | 'admin_settings'
+  >('panel');
+  const isAdmin = profile.username === 'haroldo90';
   const [gpsEnabled, setGpsEnabled] = useState(true);
   const [gpsNotice, setGpsNotice] = useState('');
   const [actionError, setActionError] = useState('');
@@ -259,6 +267,7 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
     },
     { id: 'history', label: 'Historial', icon: History },
     { id: 'profile', label: 'Mi Perfil', icon: User },
+    ...(isAdmin ? [{ id: 'admin_settings' as const, label: 'Tarifas Admin', icon: Sliders }] : []),
   ];
 
 
@@ -921,6 +930,17 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
             </button>
           </form>
         </div>
+      )}
+
+      {activeTab === 'admin_settings' && isAdmin && (
+        <AdminFareSettingsView
+          settings={state.settings}
+          onSave={async (patch) => {
+            if (onUpdateAppSettings) {
+              await onUpdateAppSettings(patch);
+            }
+          }}
+        />
       )}
     </AppShell>
   );

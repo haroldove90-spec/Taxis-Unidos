@@ -6,6 +6,7 @@ import {
   type SoundType,
 } from '../lib/notifications';
 import type {
+  AppFareSettings,
   DispatchState,
   PlaceLocation,
   Ride,
@@ -13,9 +14,29 @@ import type {
   TaxiUnit,
   UnitStatus,
 } from '../types';
+import { DEFAULT_FARE_SETTINGS } from '../types';
 
 const LOCAL_STATE_KEY = 'taxis_unidos_local_dispatch_state';
 const NOTIFICATIONS_STORAGE_KEY = 'taxis_unidos_app_notifications';
+const SETTINGS_STORAGE_KEY = 'taxis_unidos_app_settings';
+
+function loadSavedSettings(): AppFareSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (typeof parsed === 'object' && parsed !== null) {
+        return {
+          ...DEFAULT_FARE_SETTINGS,
+          ...parsed,
+        };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return { ...DEFAULT_FARE_SETTINGS };
+}
 
 function createInitialUnits(): TaxiUnit[] {
   const now = Date.now();
@@ -32,6 +53,7 @@ function createInitialUnits(): TaxiUnit[] {
 }
 
 function loadLocalState(): DispatchState {
+  const savedSettings = loadSavedSettings();
   try {
     const raw = localStorage.getItem(LOCAL_STATE_KEY);
     if (raw) {
@@ -53,13 +75,17 @@ function loadLocalState(): DispatchState {
                 updatedAt: Date.now(),
               },
             ];
-        return { units: resolvedUnits, rides: parsed.rides };
+        return {
+          units: resolvedUnits,
+          rides: parsed.rides,
+          settings: parsed.settings ? { ...savedSettings, ...parsed.settings } : savedSettings,
+        };
       }
     }
   } catch {
     // ignore
   }
-  return { units: createInitialUnits(), rides: [] };
+  return { units: createInitialUnits(), rides: [], settings: savedSettings };
 }
 
 
@@ -180,6 +206,39 @@ function mapSupabaseRide(row: SupabaseRideRow): Ride {
   };
 }
 
+interface SupabaseSettingsRow {
+  id: string;
+  base_fare: number;
+  per_km: number;
+  per_min: number;
+  min_fare: number;
+  currency: string;
+  night_fare_enabled: boolean;
+  night_start_hour: number;
+  night_end_hour: number;
+  night_multiplier: number;
+  peak_multiplier: number;
+  dispatch_whatsapp: string;
+  updated_at: string;
+}
+
+function mapSupabaseSettings(row: SupabaseSettingsRow): AppFareSettings {
+  return {
+    baseFare: Number(row.base_fare) || DEFAULT_FARE_SETTINGS.baseFare,
+    perKm: Number(row.per_km) || DEFAULT_FARE_SETTINGS.perKm,
+    perMin: Number(row.per_min) || DEFAULT_FARE_SETTINGS.perMin,
+    minFare: Number(row.min_fare) || DEFAULT_FARE_SETTINGS.minFare,
+    currency: row.currency || DEFAULT_FARE_SETTINGS.currency,
+    nightFareEnabled: row.night_fare_enabled ?? DEFAULT_FARE_SETTINGS.nightFareEnabled,
+    nightStartHour: typeof row.night_start_hour === 'number' ? row.night_start_hour : DEFAULT_FARE_SETTINGS.nightStartHour,
+    nightEndHour: typeof row.night_end_hour === 'number' ? row.night_end_hour : DEFAULT_FARE_SETTINGS.nightEndHour,
+    nightMultiplier: Number(row.night_multiplier) || DEFAULT_FARE_SETTINGS.nightMultiplier,
+    peakMultiplier: Number(row.peak_multiplier) || DEFAULT_FARE_SETTINGS.peakMultiplier,
+    dispatchWhatsApp: row.dispatch_whatsapp || DEFAULT_FARE_SETTINGS.dispatchWhatsApp,
+    updatedAt: new Date(row.updated_at).getTime() || Date.now(),
+  };
+}
+
 export function useDispatchSync() {
   const [state, setState] = useState<DispatchState>(() => loadLocalState());
   const [isConnected, setIsConnected] = useState(false);
@@ -237,17 +296,31 @@ export function useDispatchSync() {
     if (!isSupabaseConfigured) return;
 
     try {
-      const [unitsRes, ridesRes] = await Promise.all([
+      const [unitsRes, ridesRes, settingsRes] = await Promise.all([
         supabase.from('units').select('*').order('unit_number', { ascending: true }),
         supabase.from('rides').select('*').order('created_at', { ascending: false }).limit(60),
+        supabase.from('app_settings').select('*').eq('id', 'default').maybeSingle(),
       ]);
+
+      const currentSettings = stateRef.current.settings;
+      let resolvedSettings = currentSettings;
+      if (settingsRes && !settingsRes.error && settingsRes.data) {
+        resolvedSettings = mapSupabaseSettings(settingsRes.data as SupabaseSettingsRow);
+        try {
+          localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(resolvedSettings));
+        } catch {
+          // ignore
+        }
+      }
 
       if (!unitsRes.error && unitsRes.data && unitsRes.data.length > 0) {
         const units = (unitsRes.data as SupabaseUnitRow[]).map(mapSupabaseUnit);
         const rides = (ridesRes.data as SupabaseRideRow[] || []).map(mapSupabaseRide);
-        commitState({ units, rides });
+        commitState({ units, rides, settings: resolvedSettings });
         setIsConnected(true);
         return;
+      } else if (resolvedSettings !== currentSettings) {
+        commitState({ ...stateRef.current, settings: resolvedSettings });
       }
     } catch (err) {
       console.warn('Supabase fetch failed, falling back to local sync:', err);
@@ -274,6 +347,20 @@ export function useDispatchSync() {
             u.unitNumber === updated.unitNumber ? updated : u
           );
           commitState({ ...stateRef.current, units: nextUnits });
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'app_settings' },
+        (payload) => {
+          if (!payload.new) return;
+          const updatedSettings = mapSupabaseSettings(payload.new as SupabaseSettingsRow);
+          try {
+            localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(updatedSettings));
+          } catch {
+            // ignore
+          }
+          commitState({ ...stateRef.current, settings: updatedSettings });
         }
       )
       .on(
@@ -599,7 +686,7 @@ export function useDispatchSync() {
           : u
       );
 
-      commitState({ units: nextUnits, rides: nextRides });
+      commitState({ ...stateRef.current, units: nextUnits, rides: nextRides });
 
       if (isSupabaseConfigured) {
         try {
@@ -684,7 +771,7 @@ export function useDispatchSync() {
             )
           : stateRef.current.units;
 
-      commitState({ units: nextUnits, rides: nextRides });
+      commitState({ ...stateRef.current, units: nextUnits, rides: nextRides });
 
       if (isSupabaseConfigured) {
         try {
@@ -734,7 +821,7 @@ export function useDispatchSync() {
           )
         : stateRef.current.units;
 
-      commitState({ units: nextUnits, rides: nextRides });
+      commitState({ ...stateRef.current, units: nextUnits, rides: nextRides });
 
       if (isSupabaseConfigured) {
         try {
@@ -784,6 +871,53 @@ export function useDispatchSync() {
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
+  const updateAppSettings = useCallback(
+    async (patch: Partial<AppFareSettings>): Promise<AppFareSettings> => {
+      const updated: AppFareSettings = {
+        ...stateRef.current.settings,
+        ...patch,
+        updatedAt: Date.now(),
+      };
+
+      // 1. Optimistic commit and local storage save
+      commitState({ ...stateRef.current, settings: updated });
+      try {
+        localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(updated));
+      } catch {
+        // ignore
+      }
+
+      // 2. Supabase upsert
+      if (isSupabaseConfigured) {
+        try {
+          const { error } = await supabase.from('app_settings').upsert({
+            id: 'default',
+            base_fare: updated.baseFare,
+            per_km: updated.perKm,
+            per_min: updated.perMin,
+            min_fare: updated.minFare,
+            currency: updated.currency,
+            night_fare_enabled: updated.nightFareEnabled,
+            night_start_hour: updated.nightStartHour,
+            night_end_hour: updated.nightEndHour,
+            night_multiplier: updated.nightMultiplier,
+            peak_multiplier: updated.peakMultiplier,
+            dispatch_whatsapp: updated.dispatchWhatsApp,
+            updated_at: new Date().toISOString(),
+          });
+          if (error) {
+            console.warn('Supabase app_settings upsert error:', error);
+          }
+        } catch (err) {
+          console.warn('Supabase app_settings upsert exception:', err);
+        }
+      }
+
+      return updated;
+    },
+    [commitState]
+  );
+
   return {
     state,
     isConnected,
@@ -803,5 +937,6 @@ export function useDispatchSync() {
     rejectRide,
     updateRideStatus,
     cancelRide,
+    updateAppSettings,
   };
 }

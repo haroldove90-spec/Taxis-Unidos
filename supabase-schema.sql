@@ -62,20 +62,39 @@ create table if not exists public.rides (
   cancelled_at timestamptz
 );
 
--- 4. Índices para consultas en tiempo real rápidas
+-- 4. Tabla de Configuración de Tarifas y WhatsApp Central (Ajustes Admin)
+create table if not exists public.app_settings (
+  id text primary key default 'default',
+  base_fare numeric not null default 35,
+  per_km numeric not null default 12,
+  per_min numeric not null default 2.5,
+  min_fare numeric not null default 45,
+  currency text not null default 'MXN',
+  night_fare_enabled boolean not null default true,
+  night_start_hour integer not null default 22,
+  night_end_hour integer not null default 6,
+  night_multiplier numeric not null default 1.2,
+  peak_multiplier numeric not null default 1.0,
+  dispatch_whatsapp text not null default '5216567926915',
+  updated_at timestamptz not null default now()
+);
+
+-- 5. Índices para consultas en tiempo real rápidas
 create index if not exists idx_rides_status on public.rides(status);
 create index if not exists idx_rides_passenger on public.rides(passenger_id);
 create index if not exists idx_rides_created on public.rides(created_at desc);
 
--- 5. Habilitar Seguridad a Nivel de Fila (RLS) y Políticas
+-- 6. Habilitar Seguridad a Nivel de Fila (RLS) y Políticas
 alter table public.units enable row level security;
 alter table public.driver_accounts enable row level security;
 alter table public.rides enable row level security;
+alter table public.app_settings enable row level security;
 
 -- Habilitar réplica completa para que Supabase Realtime envíe todos los campos al actualizar
 alter table public.units replica identity full;
 alter table public.driver_accounts replica identity full;
 alter table public.rides replica identity full;
+alter table public.app_settings replica identity full;
 
 drop policy if exists "Acceso total para clientes de Taxis Unidos (units)" on public.units;
 create policy "Acceso total para clientes de Taxis Unidos (units)"
@@ -101,7 +120,15 @@ create policy "Acceso total para clientes de Taxis Unidos (rides)"
   using (true)
   with check (true);
 
--- 6. Activar Supabase Realtime para unidades, choferes y viajes
+drop policy if exists "Acceso total para configuracion (app_settings)" on public.app_settings;
+create policy "Acceso total para configuracion (app_settings)"
+  on public.app_settings
+  for all
+  to anon, authenticated
+  using (true)
+  with check (true);
+
+-- 7. Activar Supabase Realtime para unidades, choferes, viajes y configuración
 do $$
 begin
   if not exists (
@@ -124,9 +151,16 @@ begin
   ) then
     alter publication supabase_realtime add table public.rides;
   end if;
+
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'app_settings'
+  ) then
+    alter publication supabase_realtime add table public.app_settings;
+  end if;
 end $$;
 
--- 7. Semilla inicial de las 7 unidades oficiales de Taxis Unidos
+-- 8. Semilla inicial de las 7 unidades oficiales de Taxis Unidos
 insert into public.units (unit_number, plate, status, driver_name) values
   (1, 'TU-101', 'offline', 'Chofer Unidad 1'),
   (2, 'TU-202', 'offline', 'Chofer Unidad 2'),
@@ -137,7 +171,7 @@ insert into public.units (unit_number, plate, status, driver_name) values
   (7, 'TU-707', 'offline', 'Haroldo Anguiano')
 on conflict (unit_number) do nothing;
 
--- 8. Credenciales autorizadas para los choferes (Contraseña: Chevropar#1970)
+-- 9. Credenciales autorizadas para los choferes (Contraseña: Chevropar#1970)
 insert into public.driver_accounts (username, password, unit_number, full_name, plate) values
   ('taxi-1', 'Chevropar#1970', 1, 'Chofer Unidad 1', 'TU-101'),
   ('taxi-2', 'Chevropar#1970', 2, 'Chofer Unidad 2', 'TU-202'),
@@ -151,3 +185,34 @@ on conflict (username) do update set
   unit_number = excluded.unit_number,
   full_name = excluded.full_name,
   plate = excluded.plate;
+
+-- 10. Configuración inicial de tarifas y número de WhatsApp de despacho central
+insert into public.app_settings (
+  id,
+  base_fare,
+  per_km,
+  per_min,
+  min_fare,
+  currency,
+  night_fare_enabled,
+  night_start_hour,
+  night_end_hour,
+  night_multiplier,
+  peak_multiplier,
+  dispatch_whatsapp
+) values (
+  'default',
+  35,
+  12,
+  2.5,
+  45,
+  'MXN',
+  true,
+  22,
+  6,
+  1.2,
+  1.0,
+  '5216567926915'
+)
+on conflict (id) do update set
+  dispatch_whatsapp = excluded.dispatch_whatsapp;

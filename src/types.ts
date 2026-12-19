@@ -62,6 +62,7 @@ export interface Ride {
 export interface DispatchState {
   units: TaxiUnit[];
   rides: Ride[];
+  settings: AppFareSettings;
 }
 
 export interface PassengerProfile {
@@ -81,6 +82,36 @@ export interface DriverProfile {
 export const BRAND_LOGO_URL = 'https://appdesignproyectos.com/taxilogo.png';
 export const BRAND_ICON_URL = 'https://appdesignproyectos.com/taxiicono.png';
 
+export interface AppFareSettings {
+  baseFare: number;
+  perKm: number;
+  perMin: number;
+  minFare: number;
+  currency: string;
+  nightFareEnabled: boolean;
+  nightStartHour: number; // e.g. 22 (10:00 PM)
+  nightEndHour: number; // e.g. 6 (06:00 AM)
+  nightMultiplier: number; // e.g. 1.2 (+20%)
+  peakMultiplier: number; // e.g. 1.0 (Normal)
+  dispatchWhatsApp: string; // e.g. '5216567926915'
+  updatedAt: number;
+}
+
+export const DEFAULT_FARE_SETTINGS: AppFareSettings = {
+  baseFare: 35,
+  perKm: 12,
+  perMin: 2.5,
+  minFare: 45,
+  currency: 'MXN',
+  nightFareEnabled: true,
+  nightStartHour: 22,
+  nightEndHour: 6,
+  nightMultiplier: 1.2,
+  peakMultiplier: 1.0,
+  dispatchWhatsApp: '5216567926915',
+  updatedAt: Date.now(),
+};
+
 export const FARE_CONFIG = {
   baseFare: 35,
   perKm: 12,
@@ -89,13 +120,74 @@ export const FARE_CONFIG = {
   currency: 'MXN',
 } as const;
 
-export function calculateFixedFare(distanceKm: number, durationMin: number): number {
-  const raw =
-    FARE_CONFIG.baseFare +
-    Math.max(0, distanceKm) * FARE_CONFIG.perKm +
-    Math.max(0, durationMin) * FARE_CONFIG.perMin;
-  return Math.max(FARE_CONFIG.minFare, Math.round(raw));
+export interface FareCalculationResult {
+  fare: number;
+  isNightRate: boolean;
+  isPeakRate: boolean;
+  effectiveBase: number;
+  effectivePerKm: number;
+  effectivePerMin: number;
 }
+
+export function isNightTime(
+  startHour: number = 22,
+  endHour: number = 6,
+  date: Date = new Date()
+): boolean {
+  const hour = date.getHours();
+  if (startHour > endHour) {
+    // Crosses midnight, e.g. 22:00 to 06:00
+    return hour >= startHour || hour < endHour;
+  }
+  return hour >= startHour && hour < endHour;
+}
+
+export function calculateDynamicFare(
+  distanceKm: number,
+  durationMin: number,
+  settings: AppFareSettings = DEFAULT_FARE_SETTINGS,
+  date: Date = new Date()
+): FareCalculationResult {
+  const isNight =
+    Boolean(settings.nightFareEnabled) &&
+    isNightTime(settings.nightStartHour ?? 22, settings.nightEndHour ?? 6, date);
+  const nightFactor = isNight ? Number(settings.nightMultiplier) || 1.2 : 1.0;
+  const peakFactor =
+    typeof settings.peakMultiplier === 'number' && settings.peakMultiplier > 0
+      ? settings.peakMultiplier
+      : 1.0;
+  const totalMultiplier = nightFactor * peakFactor;
+
+  const effectiveBase = Math.round(settings.baseFare * totalMultiplier * 10) / 10;
+  const effectivePerKm = Math.round(settings.perKm * totalMultiplier * 10) / 10;
+  const effectivePerMin = Math.round(settings.perMin * totalMultiplier * 10) / 10;
+
+  const rawTotal =
+    settings.baseFare * totalMultiplier +
+    Math.max(0, distanceKm) * (settings.perKm * totalMultiplier) +
+    Math.max(0, durationMin) * (settings.perMin * totalMultiplier);
+
+  const effectiveMinFare = Math.round(settings.minFare * (isNight ? nightFactor : 1.0));
+  const finalFare = Math.max(effectiveMinFare, Math.round(rawTotal));
+
+  return {
+    fare: finalFare,
+    isNightRate: isNight,
+    isPeakRate: peakFactor > 1.05,
+    effectiveBase,
+    effectivePerKm,
+    effectivePerMin,
+  };
+}
+
+export function calculateFixedFare(
+  distanceKm: number,
+  durationMin: number,
+  settings: AppFareSettings = DEFAULT_FARE_SETTINGS
+): number {
+  return calculateDynamicFare(distanceKm, durationMin, settings).fare;
+}
+
 
 export const RIDE_STEPS: { key: RideStatus; label: string }[] = [
   { key: 'searching', label: 'Buscando taxi' },

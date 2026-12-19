@@ -8,10 +8,12 @@ import {
   Loader2,
   MapPin,
   MessageCircle,
+  Moon,
   Navigation,
   Phone,
   User,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import { AppShell, type NavItem } from './AppShell';
 import { PlaceSearchInput } from './PlaceSearchInput';
@@ -24,7 +26,8 @@ import type { AppNotification } from '../lib/notifications';
 
 import { useGeolocation, type GeolocationFix } from '../hooks/useGeolocation';
 import {
-  calculateFixedFare,
+  calculateDynamicFare,
+  DEFAULT_FARE_SETTINGS,
   FARE_CONFIG,
   RIDE_STATUS_LABELS,
   type DispatchState,
@@ -35,7 +38,7 @@ import {
 } from '../types';
 
 const DEFAULT_DISPATCH_WA =
-  (import.meta.env.VITE_DISPATCH_WHATSAPP as string | undefined) || '5215500000000';
+  (import.meta.env.VITE_DISPATCH_WHATSAPP as string | undefined) || '5216567926915';
 
 interface PassengerWorkspaceProps {
   profile: PassengerProfile;
@@ -114,10 +117,18 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
   const [editPhone, setEditPhone] = useState(profile.phone);
   const [profileSaved, setProfileSaved] = useState(false);
 
-  // WhatsApp central dispatch number (editable by user)
+  // WhatsApp central dispatch number (derived from realtime state.settings, fallback to local/default)
+  const currentCentralWa = state.settings?.dispatchWhatsApp || DEFAULT_FARE_SETTINGS.dispatchWhatsApp;
   const [dispatchWa, setDispatchWa] = useState(() => {
-    return localStorage.getItem('taxis_unidos_wa_number') || DEFAULT_DISPATCH_WA;
+    return localStorage.getItem('taxis_unidos_wa_number') || currentCentralWa;
   });
+
+  // Keep WhatsApp number synced when admin updates it in Supabase
+  useEffect(() => {
+    if (state.settings?.dispatchWhatsApp) {
+      setDispatchWa(state.settings.dispatchWhatsApp);
+    }
+  }, [state.settings?.dispatchWhatsApp]);
 
   const myRides = useMemo(
     () => state.rides.filter((r) => r.passengerId === profile.id),
@@ -153,10 +164,16 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
     [state.units]
   );
 
-  const estimatedFare = useMemo(() => {
+  const fareResult = useMemo(() => {
     if (!routeMetrics) return null;
-    return calculateFixedFare(routeMetrics.distanceKm, routeMetrics.durationMin);
-  }, [routeMetrics]);
+    return calculateDynamicFare(
+      routeMetrics.distanceKm,
+      routeMetrics.durationMin,
+      state.settings || DEFAULT_FARE_SETTINGS
+    );
+  }, [routeMetrics, state.settings]);
+
+  const estimatedFare = fareResult?.fare ?? null;
 
   const userEditedOriginRef = useRef(false);
   const autoFilledOriginRef = useRef(false);
@@ -264,7 +281,9 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
     }
     const distanceKm = routeMetrics?.distanceKm ?? 2.5;
     const durationMin = routeMetrics?.durationMin ?? 8;
-    const fare = estimatedFare ?? calculateFixedFare(distanceKm, durationMin);
+    const fare =
+      estimatedFare ??
+      calculateDynamicFare(distanceKm, durationMin, state.settings || DEFAULT_FARE_SETTINGS).fare;
 
     setSubmitting(true);
     setRequestError('');
@@ -526,10 +545,22 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
                           </p>
                         </div>
                       </div>
-                      <div className="pt-2 border-t border-neutral-200 flex items-center justify-between text-xs text-neutral-500">
-                        <span>Pago en efectivo al finalizar</span>
-                        <span className="font-mono tabular-nums">
-                          Base ${FARE_CONFIG.baseFare} · ${FARE_CONFIG.perKm}/km · ${FARE_CONFIG.perMin}/min
+                      <div className="pt-2 border-t border-neutral-200 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs text-neutral-500">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span>Pago en efectivo al finalizar</span>
+                          {fareResult?.isNightRate && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-bold">
+                              <Moon className="w-3 h-3" /> Tarifa nocturna (+{Math.round(((state.settings?.nightMultiplier ?? 1.2) - 1) * 100)}%)
+                            </span>
+                          )}
+                          {fareResult?.isPeakRate && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-bold">
+                              <Zap className="w-3 h-3" /> Alta demanda ({state.settings?.peakMultiplier}x)
+                            </span>
+                          )}
+                        </div>
+                        <span className="font-mono tabular-nums text-[11px] text-neutral-600">
+                          Base ${state.settings?.baseFare ?? 35} · ${state.settings?.perKm ?? 12}/km · ${state.settings?.perMin ?? 2.5}/min
                         </span>
                       </div>
                     </div>
@@ -828,7 +859,7 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
           <div className="rounded-2xl bg-white border border-neutral-200 p-5 space-y-4">
             <div>
               <label htmlFor="wa-dispatch" className="block text-sm font-semibold text-black mb-1.5">
-                Número de WhatsApp de la Base (con código de país)
+                Número de WhatsApp de la Central (con código de país)
               </label>
               <input
                 id="wa-dispatch"
@@ -840,6 +871,9 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
                 }}
                 className="w-full min-h-[48px] px-4 rounded-xl border border-neutral-300 font-mono text-base text-black focus:outline-none focus:border-black"
               />
+              <p className="text-xs text-neutral-500 mt-1.5">
+                Número oficial sincronizado por el administrador: <span className="font-mono font-bold text-black">{state.settings?.dispatchWhatsApp || '+52 1 656 792 6915'}</span>
+              </p>
             </div>
 
             <div>
