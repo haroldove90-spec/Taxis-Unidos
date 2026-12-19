@@ -663,28 +663,35 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
                         </p>
                       )}
 
-                      {(activeRide.driverPhone || assignedUnit?.driverPhone) && (
-                        <div className="grid grid-cols-2 gap-2 pt-1">
-                          <a
-                            href={`https://wa.me/${formatCleanPhone(activeRide.driverPhone || assignedUnit?.driverPhone || '')}?text=${encodeURIComponent(
-                              `Hola ${activeRide.driverName || 'Chofer'}, soy ${profile.name}, tu pasajero de Taxis Unidos.`
-                            )}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="min-h-[44px] rounded-xl bg-black text-white text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-neutral-800 transition-colors"
-                          >
-                            <MessageCircle className="w-4 h-4 text-green-400" />
-                            <span>WhatsApp</span>
-                          </a>
-                          <a
-                            href={`tel:${formatCleanPhone(activeRide.driverPhone || assignedUnit?.driverPhone || '')}`}
-                            className="min-h-[44px] rounded-xl border border-neutral-300 bg-white text-black text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-neutral-50 transition-colors"
-                          >
-                            <Phone className="w-4 h-4" />
-                            <span>Llamar</span>
-                          </a>
-                        </div>
-                      )}
+                      {(() => {
+                        const directDriverPhone = activeRide.driverPhone || assignedUnit?.driverPhone;
+                        const contactPhone = directDriverPhone || state.settings?.dispatchWhatsApp || '5216567926915';
+                        const isDirect = Boolean(directDriverPhone);
+                        return (
+                          <div className="grid grid-cols-2 gap-2 pt-1">
+                            <a
+                              href={`https://wa.me/${formatCleanPhone(contactPhone)}?text=${encodeURIComponent(
+                                isDirect
+                                  ? `Hola ${activeRide.driverName || 'Chofer'}, soy ${profile.name}, tu pasajero del viaje en Unidad ${activeRide.assignedUnitNumber}.`
+                                  : `Hola Central Taxis Unidos, soy ${profile.name}, tengo asignada la Unidad ${activeRide.assignedUnitNumber} para mi viaje.`
+                              )}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="min-h-[44px] rounded-xl bg-black text-white text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-neutral-800 transition-colors"
+                            >
+                              <MessageCircle className="w-4 h-4 text-green-400" />
+                              <span>{isDirect ? 'WhatsApp Chofer' : 'WhatsApp Central'}</span>
+                            </a>
+                            <a
+                              href={`tel:${formatCleanPhone(contactPhone)}`}
+                              className="min-h-[44px] rounded-xl border border-neutral-300 bg-white text-black text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-neutral-50 transition-colors"
+                            >
+                              <Phone className="w-4 h-4" />
+                              <span>{isDirect ? 'Llamar Chofer' : 'Llamar Central'}</span>
+                            </a>
+                          </div>
+                        );
+                      })()}
                     </div>
                   ) : (
                     <div className="rounded-2xl border border-neutral-200 bg-[#F7F7F8] p-4 flex items-center gap-3">

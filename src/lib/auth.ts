@@ -20,7 +20,14 @@ export const DRIVER_ACCOUNTS: Record<string, { password: string; unitNumber: num
 export async function verifyDriverCredentials(
   usernameInput: string,
   passwordInput: string
-): Promise<{ success: boolean; unitNumber?: number; defaultName?: string; plate?: string; error?: string }> {
+): Promise<{
+  success: boolean;
+  unitNumber?: number;
+  defaultName?: string;
+  plate?: string;
+  phone?: string;
+  error?: string;
+}> {
   const cleanUser = usernameInput.trim().toLowerCase();
   const cleanPass = passwordInput.trim();
 
@@ -31,22 +38,7 @@ export async function verifyDriverCredentials(
     return { success: false, error: 'Ingresa tu contraseña.' };
   }
 
-  // 1. First verify against configured driver accounts
-  const localAccount = DRIVER_ACCOUNTS[cleanUser];
-  if (localAccount) {
-    if (cleanPass === localAccount.password) {
-      return {
-        success: true,
-        unitNumber: localAccount.unitNumber,
-        defaultName: localAccount.defaultName,
-        plate: localAccount.plate,
-      };
-    } else {
-      return { success: false, error: 'Contraseña incorrecta. Verifica tu clave.' };
-    }
-  }
-
-  // 2. Fallback check to Supabase driver_accounts table if present
+  // 1. Supabase driver_accounts check (has live phone and custom full name)
   if (isSupabaseConfigured) {
     try {
       const { data, error } = await supabase
@@ -55,16 +47,37 @@ export async function verifyDriverCredentials(
         .eq('username', cleanUser)
         .maybeSingle();
 
-      if (!error && data && data.password === cleanPass) {
-        return {
-          success: true,
-          unitNumber: data.unit_number,
-          defaultName: data.full_name || `Chofer Unidad ${data.unit_number}`,
-          plate: `TU-${data.unit_number}0${data.unit_number}`,
-        };
+      if (!error && data) {
+        if (data.password === cleanPass) {
+          return {
+            success: true,
+            unitNumber: data.unit_number,
+            defaultName: data.full_name || `Chofer Unidad ${data.unit_number}`,
+            plate: data.plate || `TU-${data.unit_number}0${data.unit_number}`,
+            phone: data.whatsapp_phone || '',
+          };
+        } else {
+          return { success: false, error: 'Contraseña incorrecta. Verifica tu clave.' };
+        }
       }
     } catch {
-      // ignore
+      // fallback to local credentials
+    }
+  }
+
+  // 2. Local accounts check
+  const localAccount = DRIVER_ACCOUNTS[cleanUser];
+  if (localAccount) {
+    if (cleanPass === localAccount.password) {
+      return {
+        success: true,
+        unitNumber: localAccount.unitNumber,
+        defaultName: localAccount.defaultName,
+        plate: localAccount.plate,
+        phone: '',
+      };
+    } else {
+      return { success: false, error: 'Contraseña incorrecta. Verifica tu clave.' };
     }
   }
 

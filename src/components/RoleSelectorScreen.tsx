@@ -82,7 +82,7 @@ export const RoleSelectorScreen: React.FC<RoleSelectorScreenProps> = ({
 
       // Check if driver had a previously saved custom name or phone
       let customName = res.defaultName || `Chofer Unidad ${res.unitNumber}`;
-      let customPhone = '';
+      let customPhone = res.phone || '';
       let customPlate = res.plate || `TU-${res.unitNumber}0${res.unitNumber}`;
 
       try {
@@ -94,7 +94,7 @@ export const RoleSelectorScreen: React.FC<RoleSelectorScreenProps> = ({
           if (parsed.plate) customPlate = parsed.plate;
         } else if (savedDriver && savedDriver.unitNumber === res.unitNumber) {
           customName = savedDriver.name || customName;
-          customPhone = savedDriver.phone || '';
+          customPhone = savedDriver.phone || customPhone;
           customPlate = savedDriver.plate || customPlate;
         }
       } catch {

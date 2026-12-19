@@ -513,7 +513,15 @@ export function useDispatchSync() {
             updated_at: new Date().toISOString(),
           };
           if (plate) updates.plate = plate;
-          await supabase.from('units').update(updates).eq('unit_number', unitNumber);
+          await Promise.all([
+            supabase.from('units').update(updates).eq('unit_number', unitNumber),
+            supabase.from('driver_accounts').update({
+              full_name: driverName,
+              whatsapp_phone: driverPhone,
+              ...(plate ? { plate } : {}),
+              updated_at: new Date().toISOString(),
+            }).eq('unit_number', unitNumber),
+          ]);
         } catch (err) {
           console.warn('Could not update driver profile in Supabase:', err);
         }
