@@ -946,5 +946,6 @@ export function useDispatchSync() {
     updateRideStatus,
     cancelRide,
     updateAppSettings,
+    pushNotification: triggerNotification,
   };
 }

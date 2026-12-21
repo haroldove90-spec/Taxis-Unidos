@@ -23,7 +23,7 @@ import { DEFAULT_MAP_CENTER, TaxiLiveMap } from './TaxiLiveMap';
 import { NotificationsView } from './NotificationsView';
 import { NotificationToast } from './NotificationToast';
 import type { RouteMetrics } from './RouteLayer';
-import type { AppNotification } from '../lib/notifications';
+import type { AppNotification, SoundType } from '../lib/notifications';
 
 import { useGeolocation, type GeolocationFix } from '../hooks/useGeolocation';
 import {
@@ -62,6 +62,12 @@ interface PassengerWorkspaceProps {
     estimatedFare: number;
   }) => Promise<Ride>;
   onCancelRide: (rideId: string) => Promise<Ride>;
+  onPushNotification?: (
+    title: string,
+    body: string,
+    type: SoundType,
+    role: 'passenger' | 'driver' | 'all'
+  ) => void;
   onLogout: () => void;
 }
 
@@ -90,6 +96,7 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
   onUpdateProfile,
   onCreateRide,
   onCancelRide,
+  onPushNotification,
   onLogout,
 }) => {
   const [activeTab, setActiveTab] = useState<'ride' | 'history' | 'notifications' | 'whatsapp' | 'profile'>('ride');
@@ -334,6 +341,24 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
     }
   };
 
+  const handlePayCashAndFinish = (ride: Ride) => {
+    setDismissedCompletedRideId(ride.id);
+    setOriginText('');
+    setOriginPlace(null);
+    setDestText('');
+    setDestPlace(null);
+    setRouteMetrics(null);
+
+    if (onPushNotification) {
+      onPushNotification(
+        '¡Gracias por su preferencia!',
+        `Tu viaje con Grupo Taxis Unidos ha concluido. Has pagado $${ride.estimatedFare} MXN en efectivo. ¡Fue un placer atenderte!`,
+        'trip_completed',
+        'passenger'
+      );
+    }
+  };
+
   const whatsappMessage = useMemo(() => {
     const lines = [
       'Hola Taxis Unidos, deseo solicitar un taxi:',
@@ -520,6 +545,65 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
                       biasCenter={mapCenter}
                       dotColor="black"
                     />
+
+                    {/* Location detection status / Manual fallback option */}
+                    <div className="flex items-center justify-between text-xs px-1 -mt-1">
+                      {userEditedOriginRef.current ? (
+                        <>
+                          <span className="text-neutral-500 flex items-center gap-1">
+                            <span>✏️ Ubicación manual</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleUseCurrentLocation}
+                            className="inline-flex items-center gap-1 font-bold text-[#EB2026] hover:underline cursor-pointer"
+                          >
+                            <Navigation className="w-3.5 h-3.5" />
+                            <span>Volver a GPS automático</span>
+                          </button>
+                        </>
+                      ) : originPlace ? (
+                        <>
+                          <span className="text-emerald-700 font-semibold flex items-center gap-1">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>GPS detectado automáticamente</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              userEditedOriginRef.current = true;
+                              setOriginText('');
+                              setOriginPlace(null);
+                              setRouteMetrics(null);
+                              const el = document.getElementById('ride-origin');
+                              el?.focus();
+                            }}
+                            className="font-bold text-neutral-600 hover:text-black underline cursor-pointer"
+                          >
+                            ✏️ Poner ubicación manual
+                          </button>
+                        </>
+                      ) : (
+                        <div className="w-full flex items-center justify-between">
+                          <span className="text-neutral-500">
+                            {geo.status === 'locating' || locating
+                              ? 'Detectando GPS automáticamente...'
+                              : '¿Deseas escribir tu dirección?'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              userEditedOriginRef.current = true;
+                              const el = document.getElementById('ride-origin');
+                              el?.focus();
+                            }}
+                            className="font-bold text-neutral-700 hover:text-black underline cursor-pointer"
+                          >
+                            Escribir manual
+                          </button>
+                        </div>
+                      )}
+                    </div>
 
                     <PlaceSearchInput
                       id="ride-destination"
@@ -782,19 +866,15 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
                           ${activeRide.estimatedFare} {FARE_CONFIG.currency}
                         </span>
                       </div>
+                      <p className="text-xs text-neutral-400">
+                        El viaje se pagará en efectivo directamente al chofer.
+                      </p>
                       <button
                         type="button"
-                        onClick={() => {
-                          setDismissedCompletedRideId(activeRide.id);
-                          setOriginText('');
-                          setOriginPlace(null);
-                          setDestText('');
-                          setDestPlace(null);
-                          setRouteMetrics(null);
-                        }}
+                        onClick={() => handlePayCashAndFinish(activeRide)}
                         className="w-full min-h-[48px] rounded-xl bg-[#EB2026] hover:bg-[#C8191E] text-white font-bold text-sm transition-colors cursor-pointer"
                       >
-                        Pedir nuevo viaje
+                        💵 Pagar viaje en efectivo
                       </button>
                     </div>
                   )}
@@ -802,6 +882,68 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
               )}
             </div>
           </div>
+
+          {/* Floating Arrival & Cash Payment Modal */}
+          {activeRide && activeRide.status === 'completed' && (
+            <div className="fixed inset-x-3 bottom-4 sm:bottom-6 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[460px] z-50 animate-bounce-short">
+              <div className="rounded-3xl bg-black text-white p-5 sm:p-6 shadow-2xl border-2 border-[#EB2026] space-y-4">
+                <div className="flex items-center gap-3.5">
+                  <div className="w-12 h-12 rounded-2xl bg-[#EB2026] text-white flex items-center justify-center shrink-0 shadow-lg shadow-red-900/50">
+                    <CheckCircle2 className="w-7 h-7" />
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-extrabold uppercase tracking-widest text-[#EB2026]">
+                      GRUPO TAXIS UNIDOS
+                    </span>
+                    <h2 className="text-xl font-black text-white">¡Llegaste a tu destino!</h2>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl bg-neutral-900 border border-neutral-800 p-4 space-y-2">
+                  <div className="flex items-baseline justify-between">
+                    <span className="text-xs text-neutral-400 font-semibold uppercase tracking-wider">
+                      Total a pagar en efectivo
+                    </span>
+                    <span className="font-mono text-3xl font-black text-white tabular-nums">
+                      ${activeRide.estimatedFare}{' '}
+                      <span className="text-sm font-sans font-semibold text-neutral-400">
+                        {FARE_CONFIG.currency}
+                      </span>
+                    </span>
+                  </div>
+                  <p className="text-xs text-neutral-300 leading-relaxed">
+                    El viaje se pagará en efectivo directamente al chofer{' '}
+                    <strong>
+                      {activeRide.driverName || (activeRide.assignedUnitNumber ? `de la Unidad ${activeRide.assignedUnitNumber}` : '')}
+                    </strong>.
+                  </p>
+                </div>
+
+                <div className="space-y-1.5 text-xs text-neutral-400 border-t border-neutral-800 pt-3">
+                  <div className="flex items-center gap-2 truncate">
+                    <span className="w-2 h-2 rounded-full bg-neutral-400 shrink-0" />
+                    <span className="truncate">
+                      <strong className="text-white">Origen:</strong> {activeRide.origin.address}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 truncate">
+                    <span className="w-2 h-2 rounded-xs bg-[#EB2026] shrink-0" />
+                    <span className="truncate">
+                      <strong className="text-white">Destino:</strong> {activeRide.destination.address}
+                    </span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handlePayCashAndFinish(activeRide)}
+                  className="w-full min-h-[56px] rounded-2xl bg-[#EB2026] hover:bg-[#C8191E] active:scale-[0.98] text-white font-black text-base flex items-center justify-center gap-2.5 shadow-xl shadow-red-900/40 transition-transform cursor-pointer"
+                >
+                  <span>💵 PAGAR VIAJE EN EFECTIVO</span>
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

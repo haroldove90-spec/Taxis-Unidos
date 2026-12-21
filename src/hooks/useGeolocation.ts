@@ -32,6 +32,9 @@ export function useGeolocation({ enabled, onFix }: UseGeolocationOptions) {
   const [errorMessage, setErrorMessage] = useState('');
   const [permissionDenied, setPermissionDenied] = useState(false);
 
+  const statusRef = useRef(status);
+  statusRef.current = status;
+
   const onFixRef = useRef(onFix);
   onFixRef.current = onFix;
 
@@ -172,13 +175,13 @@ export function useGeolocation({ enabled, onFix }: UseGeolocationOptions) {
 
     // 3. Generous fallback timer: only if no fix at all after 6 seconds
     const fallbackTimer = setTimeout(() => {
-      if (!hasGpsFixRef.current && status !== 'active') {
+      if (!hasGpsFixRef.current && statusRef.current !== 'active') {
         void fetchIpLocationFallback();
       }
     }, 6000);
 
     return () => clearTimeout(fallbackTimer);
-  }, [emitFix, fetchIpLocationFallback, status]);
+  }, [emitFix, fetchIpLocationFallback]);
 
   useEffect(() => {
     if (!enabled) return;

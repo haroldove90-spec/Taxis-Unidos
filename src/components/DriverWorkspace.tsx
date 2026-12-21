@@ -347,7 +347,7 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
 
           {/* Driver Controls & Step-by-Step Workflow */}
           <div className="order-2 lg:order-1 relative z-10 flex-1 bg-white border-t lg:border-t-0 lg:border-r border-neutral-200 flex flex-col lg:h-full lg:overflow-y-auto">
-            <div className="p-4 sm:p-6 space-y-5 flex-1">
+            <div className="p-4 sm:p-6 pb-28 lg:pb-24 space-y-5 flex-1">
               {/* Big Availability Switch */}
               <div className="space-y-3">
                 <button
@@ -672,6 +672,107 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
               )}
             </div>
           </div>
+
+          {/* Floating Actions Dock: No scrolling needed for Aceptar/Rechazar, Ya Llegué, Iniciar Viaje, or Finalizar Viaje */}
+          {(topRequest || activeRide) && (
+            <div className="fixed inset-x-3 bottom-3 sm:bottom-4 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[460px] z-40 pointer-events-auto">
+              {/* Case 1: Incoming Request Floating Card */}
+              {!activeRide && topRequest && (
+                <div className="rounded-2xl bg-black text-white p-4 shadow-2xl border-2 border-[#EB2026] animate-bounce-short space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#EB2026] animate-ping" />
+                      <span className="text-xs font-black uppercase tracking-wider text-[#EB2026]">
+                        Nueva Solicitud de Viaje
+                      </span>
+                    </div>
+                    <span className="font-mono text-2xl font-bold tabular-nums text-white">
+                      ${topRequest.estimatedFare}{' '}
+                      <span className="text-xs font-sans font-semibold text-neutral-400">
+                        {FARE_CONFIG.currency}
+                      </span>
+                    </span>
+                  </div>
+
+                  <div className="text-xs text-neutral-300 space-y-1">
+                    <p className="font-bold text-white text-sm truncate">{topRequest.passengerName}</p>
+                    <p className="truncate">
+                      📍 <strong className="text-white">Origen:</strong> {topRequest.origin.address}
+                    </p>
+                    <p className="truncate">
+                      🏁 <strong className="text-white">Destino:</strong> {topRequest.destination.address}
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      disabled={busyAction}
+                      onClick={() => void handleReject(topRequest.id)}
+                      className="min-h-[52px] rounded-xl border border-neutral-700 bg-neutral-900 hover:bg-neutral-800 text-white font-bold text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                    >
+                      <X className="w-4 h-4 text-neutral-400" />
+                      <span>Rechazar</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyAction}
+                      onClick={() => void handleAccept(topRequest)}
+                      className="min-h-[52px] rounded-xl bg-[#EB2026] hover:bg-[#C8191E] active:scale-[0.98] text-white font-black text-base flex items-center justify-center gap-2 shadow-xl shadow-red-900/50 cursor-pointer transition-transform"
+                    >
+                      <Check className="w-5 h-5 stroke-[3]" />
+                      <span>ACEPTAR VIAJE</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Case 2: Active Ride Actions */}
+              {activeRide && (
+                <div className="space-y-2">
+                  {activeRide.status === 'en_route' && (
+                    <button
+                      type="button"
+                      disabled={busyAction}
+                      onClick={() => void handleStepAdvance('arrived')}
+                      className="w-full min-h-[58px] px-5 rounded-2xl bg-[#EB2026] hover:bg-[#C8191E] active:scale-[0.98] text-white font-black text-lg flex items-center justify-center gap-2.5 shadow-2xl border-2 border-white/20 transition-transform cursor-pointer"
+                    >
+                      <Navigation className="w-6 h-6 animate-pulse" />
+                      <span>{busyAction ? 'Actualizando...' : '📍 YA LLEGUÉ (Avisar al cliente)'}</span>
+                    </button>
+                  )}
+
+                  {activeRide.status === 'arrived' && (
+                    <button
+                      type="button"
+                      disabled={busyAction}
+                      onClick={() => void handleStepAdvance('in_progress')}
+                      className="w-full min-h-[58px] px-5 rounded-2xl bg-black hover:bg-neutral-900 active:scale-[0.98] text-white font-black text-lg flex items-center justify-center gap-2.5 shadow-2xl border-2 border-[#EB2026] transition-transform cursor-pointer"
+                    >
+                      <Car className="w-6 h-6 text-[#EB2026]" />
+                      <span>{busyAction ? 'Iniciando...' : '🚀 INICIAR VIAJE'}</span>
+                    </button>
+                  )}
+
+                  {activeRide.status === 'in_progress' && (
+                    <button
+                      type="button"
+                      disabled={busyAction}
+                      onClick={() => void handleStepAdvance('completed')}
+                      className="w-full min-h-[58px] px-5 rounded-2xl bg-[#EB2026] hover:bg-[#C8191E] active:scale-[0.98] text-white font-black text-base sm:text-lg flex items-center justify-center gap-2.5 shadow-2xl border-2 border-white/20 transition-transform cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-6 h-6" />
+                      <span>
+                        {busyAction
+                          ? 'Finalizando...'
+                          : `🏁 LLEGASTE A TU DESTINO · Cobrar $${activeRide.estimatedFare} ${FARE_CONFIG.currency}`}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

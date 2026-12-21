@@ -1,5 +1,5 @@
-import React from 'react';
-import { Bell, CheckCircle2, Navigation, AlertTriangle, X } from 'lucide-react';
+import React, { useEffect } from 'react';
+import { Bell, CheckCircle2, Navigation, AlertTriangle, X, ChevronRight } from 'lucide-react';
 import type { AppNotification } from '../lib/notifications';
 
 interface NotificationToastProps {
@@ -13,6 +13,14 @@ export const NotificationToast: React.FC<NotificationToastProps> = ({
   onDismiss,
   onClick,
 }) => {
+  useEffect(() => {
+    if (!notification) return;
+    const timer = window.setTimeout(() => {
+      onDismiss();
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [notification, onDismiss]);
+
   if (!notification) return null;
 
   const Icon =
@@ -24,39 +32,67 @@ export const NotificationToast: React.FC<NotificationToastProps> = ({
           ? AlertTriangle
           : Navigation;
 
+  const handleCardClick = () => {
+    if (onClick) {
+      onClick();
+    }
+    onDismiss();
+  };
+
   return (
     <div
       role="alert"
-      className="fixed top-16 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md animate-bounce-short"
+      className="fixed top-14 sm:top-16 left-1/2 -translate-x-1/2 z-50 w-[94%] max-w-md animate-bounce-short cursor-pointer"
+      onClick={handleCardClick}
     >
-      <div
-        onClick={onClick}
-        className="flex items-start justify-between gap-3 p-4 rounded-2xl bg-black text-white shadow-2xl border-2 border-[#EB2026] cursor-pointer"
-      >
-        <div className="flex items-start gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-xl bg-[#EB2026] text-white flex items-center justify-center shrink-0 mt-0.5">
-            <Icon className="w-5 h-5" />
+      <div className="relative overflow-hidden rounded-2xl bg-black text-white shadow-2xl border-2 border-[#EB2026] p-4 transition-transform active:scale-[0.99]">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0 flex-1">
+            <div className="w-10 h-10 rounded-xl bg-[#EB2026] text-white flex items-center justify-center shrink-0 mt-0.5 shadow-md">
+              <Icon className="w-5 h-5" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h4 className="text-sm font-bold text-white truncate">{notification.title}</h4>
+              <p className="text-xs text-neutral-300 line-clamp-2 mt-0.5 leading-relaxed">
+                {notification.body}
+              </p>
+              <div className="mt-2 flex items-center gap-1 text-[11px] font-semibold text-[#EB2026]">
+                <span>Toca para ver en Notificaciones</span>
+                <ChevronRight className="w-3 h-3" />
+                <span className="text-neutral-500 font-normal ml-auto">5s</span>
+              </div>
+            </div>
           </div>
-          <div className="min-w-0">
-            <h4 className="text-sm font-bold text-white truncate">{notification.title}</h4>
-            <p className="text-xs text-neutral-300 line-clamp-2 mt-0.5 leading-relaxed">
-              {notification.body}
-            </p>
-          </div>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDismiss();
+            }}
+            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-neutral-400 hover:text-white cursor-pointer"
+            aria-label="Cerrar notificación"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onDismiss();
-          }}
-          className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-neutral-400 hover:text-white cursor-pointer"
-          aria-label="Cerrar notificación"
-        >
-          <X className="w-4 h-4" />
-        </button>
+        {/* 5-second countdown progress bar */}
+        <div className="absolute bottom-0 left-0 right-0 h-1 bg-neutral-800 overflow-hidden">
+          <div
+            className="h-full bg-[#EB2026] origin-left"
+            style={{
+              animation: 'shrinkWidth 5000ms linear forwards',
+            }}
+          />
+        </div>
       </div>
+      <style>{`
+        @keyframes shrinkWidth {
+          from { width: 100%; }
+          to { width: 0%; }
+        }
+      `}</style>
     </div>
   );
 };
