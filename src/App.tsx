@@ -35,9 +35,13 @@ export default function App() {
   const [passengerProfile, setPassengerProfile] = useState<PassengerProfile | null>(() =>
     loadJson<PassengerProfile>(PASSENGER_STORAGE_KEY)
   );
-  const [driverProfile, setDriverProfile] = useState<DriverProfile | null>(() =>
-    loadJson<DriverProfile>(DRIVER_STORAGE_KEY)
-  );
+  const [driverProfile, setDriverProfile] = useState<DriverProfile | null>(() => {
+    const p = loadJson<DriverProfile>(DRIVER_STORAGE_KEY);
+    if (p && (!p.phone || !p.phone.trim())) {
+      return { ...p, phone: '5216567926915' };
+    }
+    return p;
+  });
   const [activeRole, setActiveRole] = useState<UserRole | null>(() => {
     const saved = localStorage.getItem(ACTIVE_ROLE_KEY);
     if (saved === 'passenger' && loadJson<PassengerProfile>(PASSENGER_STORAGE_KEY)) {

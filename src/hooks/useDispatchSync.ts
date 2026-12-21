@@ -43,7 +43,7 @@ function createInitialUnits(): TaxiUnit[] {
   return [1, 2, 3, 4, 5, 6, 7].map((unitNumber) => ({
     unitNumber,
     driverName: unitNumber === 7 ? 'Haroldo Anguiano' : '',
-    driverPhone: '',
+    driverPhone: '5216567926915',
     plate: unitNumber === 7 ? 'TU-707' : `TU-${unitNumber}0${unitNumber}`,
     status: 'offline' as UnitStatus,
     location: null,
@@ -55,6 +55,7 @@ function createInitialUnits(): TaxiUnit[] {
 
 function loadLocalState(): DispatchState {
   const savedSettings = loadSavedSettings();
+  const defaultPhone = savedSettings.dispatchWhatsApp || '5216567926915';
   try {
     const raw = localStorage.getItem(LOCAL_STATE_KEY);
     if (raw) {
@@ -64,17 +65,19 @@ function loadLocalState(): DispatchState {
         const resolvedUnits = hasUnit7
           ? parsed.units.map((u) => ({
               ...u,
+              driverPhone: u.driverPhone || defaultPhone,
               availableSince: u.availableSince ?? (u.status === 'available' ? u.updatedAt || Date.now() : null),
             }))
           : [
               ...parsed.units.map((u) => ({
                 ...u,
+                driverPhone: u.driverPhone || defaultPhone,
                 availableSince: u.availableSince ?? (u.status === 'available' ? u.updatedAt || Date.now() : null),
               })),
               {
                 unitNumber: 7,
                 driverName: 'Haroldo Anguiano',
-                driverPhone: '',
+                driverPhone: defaultPhone,
                 plate: 'TU-707',
                 status: 'offline' as UnitStatus,
                 location: null,
@@ -163,7 +166,7 @@ function mapSupabaseUnit(row: SupabaseUnitRow): TaxiUnit {
   return {
     unitNumber: row.unit_number,
     driverName: row.driver_name || '',
-    driverPhone: row.driver_phone || '',
+    driverPhone: row.driver_phone || '5216567926915',
     plate: row.plate || `TU-${row.unit_number}0${row.unit_number}`,
     status: (row.status as UnitStatus) || 'offline',
     location:
@@ -204,7 +207,7 @@ function mapSupabaseRide(row: SupabaseRideRow): Ride {
     status: (row.status as RideStatus) || 'searching',
     assignedUnitNumber: row.assigned_unit_number,
     driverName: row.driver_name,
-    driverPhone: row.driver_phone,
+    driverPhone: row.driver_phone || (row.assigned_unit_number ? '5216567926915' : null),
     rejectedByUnits: Array.isArray(row.rejected_by_units) ? row.rejected_by_units : [],
     createdAt: new Date(row.created_at).getTime() || Date.now(),
     acceptedAt: row.accepted_at ? new Date(row.accepted_at).getTime() : null,
@@ -461,12 +464,13 @@ export function useDispatchSync() {
       const resolvedStatus: UnitStatus = status || 'available';
 
       // 1. Optimistic local state update
+      const effectivePhone = driverPhone?.trim() || '5216567926915';
       const nextUnits = stateRef.current.units.map((u) => {
         if (u.unitNumber !== unitNumber) return u;
         return {
           ...u,
           driverName: driverName || u.driverName,
-          driverPhone: driverPhone || u.driverPhone,
+          driverPhone: effectivePhone,
           plate: plate || u.plate,
           status: resolvedStatus,
           availableSince: resolvedStatus === 'available' ? (u.availableSince ?? now) : null,
@@ -481,7 +485,7 @@ export function useDispatchSync() {
           await supabase.from('units').upsert({
             unit_number: unitNumber,
             driver_name: driverName,
-            driver_phone: driverPhone,
+            driver_phone: effectivePhone,
             status: resolvedStatus,
             plate: plate || (unitNumber === 7 ? 'TU-707' : `TU-${unitNumber}0${unitNumber}`),
             updated_at: new Date().toISOString(),
@@ -691,6 +695,7 @@ export function useDispatchSync() {
   const acceptRide = useCallback(
     async (rideId: string, unitNumber: number, driverName: string, driverPhone: string) => {
       const now = Date.now();
+      const effectivePhone = driverPhone?.trim() || '5216567926915';
       let accepted: Ride | null = null;
 
       const nextRides = stateRef.current.rides.map((r) => {
@@ -700,7 +705,7 @@ export function useDispatchSync() {
           status: 'en_route',
           assignedUnitNumber: unitNumber,
           driverName,
-          driverPhone,
+          driverPhone: effectivePhone,
           acceptedAt: now,
         };
         return accepted;
@@ -711,7 +716,7 @@ export function useDispatchSync() {
           ? {
               ...u,
               driverName,
-              driverPhone,
+              driverPhone: effectivePhone,
               status: 'busy' as UnitStatus,
               activeRideId: rideId,
               availableSince: null,
@@ -729,14 +734,14 @@ export function useDispatchSync() {
               status: 'en_route',
               assigned_unit_number: unitNumber,
               driver_name: driverName,
-              driver_phone: driverPhone,
+              driver_phone: effectivePhone,
               accepted_at: new Date().toISOString(),
             }).eq('id', rideId),
             supabase.from('units').update({
               status: 'busy',
               active_ride_id: rideId,
               driver_name: driverName,
-              driver_phone: driverPhone,
+              driver_phone: effectivePhone,
               updated_at: new Date().toISOString(),
             }).eq('unit_number', unitNumber),
           ]);

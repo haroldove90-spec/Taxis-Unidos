@@ -81,7 +81,7 @@ function createInitialState(): DispatchState {
   const units: TaxiUnit[] = [1, 2, 3, 4, 5, 6].map((unitNumber, index) => ({
     unitNumber,
     driverName: '',
-    driverPhone: '',
+    driverPhone: '5216567926915',
     plate: DEFAULT_PLATES[index],
     status: 'offline',
     location: null,
@@ -205,7 +205,7 @@ async function startServer() {
     }
 
     const driverName = sanitizeText(req.body?.driverName, 80);
-    const driverPhone = sanitizeText(req.body?.driverPhone, 25);
+    const driverPhone = sanitizeText(req.body?.driverPhone, 25) || '5216567926915';
     const requestedStatus = req.body?.status as UnitStatus | undefined;
 
     if (!driverName) {
@@ -395,7 +395,7 @@ async function startServer() {
   app.post('/api/rides/:rideId/accept', (req, res) => {
     const unitNumber = Number(req.body?.unitNumber);
     const driverName = sanitizeText(req.body?.driverName, 80);
-    const driverPhone = sanitizeText(req.body?.driverPhone, 25);
+    const driverPhone = sanitizeText(req.body?.driverPhone, 25) || '5216567926915';
 
     if (!isValidUnitNumber(unitNumber) || !driverName) {
       res.status(400).json({ error: 'Datos de unidad y chofer inválidos.' });

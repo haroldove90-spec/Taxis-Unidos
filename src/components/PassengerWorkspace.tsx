@@ -72,7 +72,30 @@ interface PassengerWorkspaceProps {
 }
 
 function formatCleanPhone(phone: string): string {
-  return phone.replace(/[^\d]/g, '');
+  const digits = phone.replace(/[^\d]/g, '');
+  if (!digits) return '5216567926915';
+  if (digits.length === 10) {
+    return `521${digits}`;
+  }
+  if (digits.length === 12 && digits.startsWith('52') && !digits.startsWith('521')) {
+    return `521${digits.slice(2)}`;
+  }
+  return digits;
+}
+
+function formatDisplayPhone(phone: string): string {
+  const digits = phone.replace(/[^\d]/g, '');
+  if (!digits) return '+52 1 656 792 6915';
+  if (digits.length === 10) {
+    return `+52 1 ${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6)}`;
+  }
+  if (digits.length === 13 && digits.startsWith('521')) {
+    return `+52 1 ${digits.slice(3, 6)} ${digits.slice(6, 9)} ${digits.slice(9)}`;
+  }
+  if (digits.length === 12 && digits.startsWith('52')) {
+    return `+52 1 ${digits.slice(2, 5)} ${digits.slice(5, 8)} ${digits.slice(8)}`;
+  }
+  return phone.startsWith('+') ? phone : `+${phone}`;
 }
 
 function formatTime(ts: number): string {
@@ -704,7 +727,7 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
                       className="w-full min-h-[48px] rounded-xl border border-black bg-white hover:bg-neutral-100 text-black font-semibold text-sm flex items-center justify-center gap-2 transition-colors"
                     >
                       <MessageCircle className="w-4 h-4 text-[#EB2026]" />
-                      <span>Pedir taxi por WhatsApp</span>
+                      <span>Pedir taxi por WhatsApp ({formatDisplayPhone(dispatchWa)})</span>
                     </a>
                   </div>
                 </>
@@ -753,6 +776,13 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
                                 {assignedUnit?.plate || `TU-${activeRide.assignedUnitNumber}0${activeRide.assignedUnitNumber}`}
                               </span>
                             </p>
+                            <p className="text-xs font-semibold text-neutral-800 flex items-center gap-1.5 mt-1">
+                              <Phone className="w-3.5 h-3.5 text-[#EB2026] shrink-0" />
+                              <span>Tel / WhatsApp:</span>
+                              <span className="font-mono font-bold text-black">
+                                {formatDisplayPhone(activeRide.driverPhone || assignedUnit?.driverPhone || state.settings?.dispatchWhatsApp || '5216567926915')}
+                              </span>
+                            </p>
                           </div>
                         </div>
                         <div className="text-right shrink-0">
@@ -775,31 +805,64 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
                       )}
 
                       {(() => {
-                        const directDriverPhone = activeRide.driverPhone || assignedUnit?.driverPhone;
+                        const directDriverPhone = activeRide.driverPhone?.trim() || assignedUnit?.driverPhone?.trim();
                         const contactPhone = directDriverPhone || state.settings?.dispatchWhatsApp || '5216567926915';
                         const isDirect = Boolean(directDriverPhone);
+                        const cleanPhone = formatCleanPhone(contactPhone);
+                        const displayPhone = formatDisplayPhone(contactPhone);
                         return (
-                          <div className="grid grid-cols-2 gap-2 pt-1">
-                            <a
-                              href={`https://wa.me/${formatCleanPhone(contactPhone)}?text=${encodeURIComponent(
-                                isDirect
-                                  ? `Hola ${activeRide.driverName || 'Chofer'}, soy ${profile.name}, tu pasajero del viaje en Unidad ${activeRide.assignedUnitNumber}.`
-                                  : `Hola Central Taxis Unidos, soy ${profile.name}, tengo asignada la Unidad ${activeRide.assignedUnitNumber} para mi viaje.`
-                              )}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="min-h-[44px] rounded-xl bg-black text-white text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-neutral-800 transition-colors"
-                            >
-                              <MessageCircle className="w-4 h-4 text-green-400" />
-                              <span>{isDirect ? 'WhatsApp Chofer' : 'WhatsApp Central'}</span>
-                            </a>
-                            <a
-                              href={`tel:${formatCleanPhone(contactPhone)}`}
-                              className="min-h-[44px] rounded-xl border border-neutral-300 bg-white text-black text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-neutral-50 transition-colors"
-                            >
-                              <Phone className="w-4 h-4" />
-                              <span>{isDirect ? 'Llamar Chofer' : 'Llamar Central'}</span>
-                            </a>
+                          <div className="space-y-2 pt-1">
+                            <div className="bg-white rounded-xl p-3 border border-neutral-200 flex items-center justify-between gap-3 shadow-xs">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <div className="w-8 h-8 rounded-lg bg-green-50 text-green-700 flex items-center justify-center shrink-0">
+                                  <Phone className="w-4 h-4 text-green-600" />
+                                </div>
+                                <div className="min-w-0">
+                                  <span className="text-[11px] font-bold text-neutral-500 block uppercase tracking-wide">
+                                    {isDirect ? 'Teléfono / WhatsApp Chofer:' : 'WhatsApp Central:'}
+                                  </span>
+                                  <span className="font-mono text-base font-extrabold text-black block tracking-tight">
+                                    {displayPhone}
+                                  </span>
+                                </div>
+                              </div>
+                              <span className="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-neutral-100 text-neutral-700">
+                                {isDirect ? 'Directo Chofer' : 'Central'}
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2">
+                              <a
+                                href={`https://wa.me/${cleanPhone}?text=${encodeURIComponent(
+                                  isDirect
+                                    ? `Hola ${activeRide.driverName || 'Chofer'}, soy ${profile.name}, tu pasajero del viaje en Unidad ${activeRide.assignedUnitNumber}.`
+                                    : `Hola Central Taxis Unidos, soy ${profile.name}, tengo asignada la Unidad ${activeRide.assignedUnitNumber} para mi viaje.`
+                                )}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="min-h-[48px] rounded-xl bg-black text-white text-xs font-semibold flex items-center justify-center gap-2 hover:bg-neutral-800 transition-colors px-2 shadow-xs"
+                              >
+                                <MessageCircle className="w-4 h-4 text-green-400 shrink-0" />
+                                <div className="text-left leading-tight truncate">
+                                  <span className="block font-bold truncate">Enviar WhatsApp</span>
+                                  <span className="block text-[10px] text-neutral-300 font-mono truncate">
+                                    {displayPhone}
+                                  </span>
+                                </div>
+                              </a>
+                              <a
+                                href={`tel:${cleanPhone}`}
+                                className="min-h-[48px] rounded-xl border border-neutral-300 bg-white text-black text-xs font-semibold flex items-center justify-center gap-2 hover:bg-neutral-50 transition-colors px-2"
+                              >
+                                <Phone className="w-4 h-4 text-[#EB2026] shrink-0" />
+                                <div className="text-left leading-tight truncate">
+                                  <span className="block font-bold truncate">Llamar Chofer</span>
+                                  <span className="block text-[10px] text-neutral-500 font-mono truncate">
+                                    {displayPhone}
+                                  </span>
+                                </div>
+                              </a>
+                            </div>
                           </div>
                         );
                       })()}
@@ -1026,13 +1089,88 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
       {activeTab === 'whatsapp' && (
         <div className="w-full max-w-2xl mx-auto p-4 sm:p-6 space-y-5">
           <div>
-            <h1 className="text-2xl font-extrabold text-black">Pedir Taxi por WhatsApp</h1>
+            <h1 className="text-2xl font-extrabold text-black">Contacto por WhatsApp</h1>
             <p className="text-sm text-neutral-500 mt-0.5">
-              Envía tu ubicación y destino directamente a la central de Taxis Unidos.
+              Comunícate con tu chofer asignado o directamente con la central de Taxis Unidos.
             </p>
           </div>
 
+          {/* Active Assigned Driver Card in WhatsApp Tab */}
+          {activeRide && activeRide.assignedUnitNumber && (() => {
+            const driverPhoneRaw = activeRide.driverPhone?.trim() || assignedUnit?.driverPhone?.trim() || '5216567926915';
+            const driverCleanPhone = formatCleanPhone(driverPhoneRaw);
+            const driverDisplayPhone = formatDisplayPhone(driverPhoneRaw);
+            const driverName = activeRide.driverName || assignedUnit?.driverName || `Chofer Unidad ${activeRide.assignedUnitNumber}`;
+            const driverMsg = `Hola ${driverName}, soy ${profile.name}, tu pasajero del viaje en Unidad ${activeRide.assignedUnitNumber}.`;
+
+            return (
+              <div className="rounded-2xl bg-black text-white p-5 space-y-4 shadow-lg border-2 border-[#EB2026]">
+                <div className="flex items-center justify-between gap-3 border-b border-neutral-800 pb-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-12 h-12 rounded-xl bg-[#EB2026] text-white flex flex-col items-center justify-center shrink-0 font-mono font-bold">
+                      <span className="text-[10px] leading-none font-sans">UNIDAD</span>
+                      <span className="text-lg leading-tight">{activeRide.assignedUnitNumber}</span>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-xs text-neutral-400 font-medium block">
+                        Chofer asignado a tu viaje
+                      </span>
+                      <h2 className="text-lg font-bold text-white truncate">{driverName}</h2>
+                      <p className="text-xs text-neutral-400">
+                        Placa: {assignedUnit?.plate || `TU-${activeRide.assignedUnitNumber}0${activeRide.assignedUnitNumber}`}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-400 text-xs font-bold border border-emerald-500/30 shrink-0">
+                    Viaje Activo
+                  </span>
+                </div>
+
+                <div className="bg-neutral-900 rounded-xl p-3.5 border border-neutral-800 space-y-1">
+                  <span className="text-xs text-neutral-400 block font-medium">
+                    Número de teléfono / WhatsApp directo del chofer:
+                  </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-mono text-xl font-extrabold text-white tracking-wide">
+                      {driverDisplayPhone}
+                    </p>
+                    <span className="text-[11px] text-green-400 font-sans font-semibold">
+                      ✓ Disponible para chat
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <a
+                    href={`https://wa.me/${driverCleanPhone}?text=${encodeURIComponent(driverMsg)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[50px] rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors shadow-md"
+                  >
+                    <MessageCircle className="w-5 h-5 text-white" />
+                    <span>WhatsApp al Chofer ({driverDisplayPhone})</span>
+                  </a>
+                  <a
+                    href={`tel:${driverCleanPhone}`}
+                    className="min-h-[50px] rounded-xl bg-neutral-800 hover:bg-neutral-700 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors border border-neutral-700"
+                  >
+                    <Phone className="w-5 h-5 text-[#EB2026]" />
+                    <span>Llamar Chofer ({driverDisplayPhone})</span>
+                  </a>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Central Dispatch WhatsApp Card */}
           <div className="rounded-2xl bg-white border border-neutral-200 p-5 space-y-4">
+            <div>
+              <h2 className="text-base font-bold text-black">Central de Taxis Unidos</h2>
+              <p className="text-xs text-neutral-500">
+                Pide un taxi por WhatsApp o solicita asistencia con el despachador central.
+              </p>
+            </div>
+
             <div>
               <label htmlFor="wa-dispatch" className="block text-sm font-semibold text-black mb-1.5">
                 Número de WhatsApp de la Central (con código de país)
@@ -1048,7 +1186,10 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
                 className="w-full min-h-[48px] px-4 rounded-xl border border-neutral-300 font-mono text-base text-black focus:outline-none focus:border-black"
               />
               <p className="text-xs text-neutral-500 mt-1.5">
-                Número oficial sincronizado por el administrador: <span className="font-mono font-bold text-black">{state.settings?.dispatchWhatsApp || '+52 1 656 792 6915'}</span>
+                Número oficial sincronizado por el administrador:{' '}
+                <span className="font-mono font-bold text-black">
+                  {formatDisplayPhone(state.settings?.dispatchWhatsApp || dispatchWa || '+52 1 656 792 6915')}
+                </span>
               </p>
             </div>
 
@@ -1068,7 +1209,7 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
               className="w-full min-h-[52px] rounded-xl bg-[#EB2026] hover:bg-[#C8191E] text-white font-bold text-base flex items-center justify-center gap-2 transition-colors"
             >
               <MessageCircle className="w-5 h-5" />
-              <span>Abrir WhatsApp ahora</span>
+              <span>Abrir WhatsApp con Central ({formatDisplayPhone(dispatchWa)})</span>
             </a>
           </div>
         </div>

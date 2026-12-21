@@ -7,14 +7,14 @@ export interface DriverAccountConfig {
   plate: string;
 }
 
-export const DRIVER_ACCOUNTS: Record<string, { password: string; unitNumber: number; defaultName: string; plate: string }> = {
-  'taxi-1': { password: 'Chevropar#1970', unitNumber: 1, defaultName: 'Chofer Unidad 1', plate: 'TU-101' },
-  'taxi-2': { password: 'Chevropar#1970', unitNumber: 2, defaultName: 'Chofer Unidad 2', plate: 'TU-202' },
-  'taxi-3': { password: 'Chevropar#1970', unitNumber: 3, defaultName: 'Chofer Unidad 3', plate: 'TU-303' },
-  'taxi-4': { password: 'Chevropar#1970', unitNumber: 4, defaultName: 'Chofer Unidad 4', plate: 'TU-404' },
-  'taxi-5': { password: 'Chevropar#1970', unitNumber: 5, defaultName: 'Chofer Unidad 5', plate: 'TU-505' },
-  'taxi-6': { password: 'Chevropar#1970', unitNumber: 6, defaultName: 'Chofer Unidad 6', plate: 'TU-606' },
-  'haroldo90': { password: 'Chevropar#1970', unitNumber: 7, defaultName: 'Haroldo Anguiano', plate: 'TU-707' },
+export const DRIVER_ACCOUNTS: Record<string, { password: string; unitNumber: number; defaultName: string; plate: string; phone: string }> = {
+  'taxi-1': { password: 'Chevropar#1970', unitNumber: 1, defaultName: 'Chofer Unidad 1', plate: 'TU-101', phone: '5216567926915' },
+  'taxi-2': { password: 'Chevropar#1970', unitNumber: 2, defaultName: 'Chofer Unidad 2', plate: 'TU-202', phone: '5216567926915' },
+  'taxi-3': { password: 'Chevropar#1970', unitNumber: 3, defaultName: 'Chofer Unidad 3', plate: 'TU-303', phone: '5216567926915' },
+  'taxi-4': { password: 'Chevropar#1970', unitNumber: 4, defaultName: 'Chofer Unidad 4', plate: 'TU-404', phone: '5216567926915' },
+  'taxi-5': { password: 'Chevropar#1970', unitNumber: 5, defaultName: 'Chofer Unidad 5', plate: 'TU-505', phone: '5216567926915' },
+  'taxi-6': { password: 'Chevropar#1970', unitNumber: 6, defaultName: 'Chofer Unidad 6', plate: 'TU-606', phone: '5216567926915' },
+  'haroldo90': { password: 'Chevropar#1970', unitNumber: 7, defaultName: 'Haroldo Anguiano', plate: 'TU-707', phone: '5216567926915' },
 };
 
 export async function verifyDriverCredentials(
@@ -38,6 +38,8 @@ export async function verifyDriverCredentials(
     return { success: false, error: 'Ingresa tu contraseña.' };
   }
 
+  const localAccount = DRIVER_ACCOUNTS[cleanUser];
+
   // 1. Supabase driver_accounts check (has live phone and custom full name)
   if (isSupabaseConfigured) {
     try {
@@ -54,7 +56,7 @@ export async function verifyDriverCredentials(
             unitNumber: data.unit_number,
             defaultName: data.full_name || `Chofer Unidad ${data.unit_number}`,
             plate: data.plate || `TU-${data.unit_number}0${data.unit_number}`,
-            phone: data.whatsapp_phone || '',
+            phone: data.whatsapp_phone?.trim() || localAccount?.phone || '5216567926915',
           };
         } else {
           return { success: false, error: 'Contraseña incorrecta. Verifica tu clave.' };
@@ -66,7 +68,6 @@ export async function verifyDriverCredentials(
   }
 
   // 2. Local accounts check
-  const localAccount = DRIVER_ACCOUNTS[cleanUser];
   if (localAccount) {
     if (cleanPass === localAccount.password) {
       return {
@@ -74,7 +75,7 @@ export async function verifyDriverCredentials(
         unitNumber: localAccount.unitNumber,
         defaultName: localAccount.defaultName,
         plate: localAccount.plate,
-        phone: '',
+        phone: localAccount.phone || '5216567926915',
       };
     } else {
       return { success: false, error: 'Contraseña incorrecta. Verifica tu clave.' };

@@ -77,7 +77,30 @@ interface DriverWorkspaceProps {
 }
 
 function formatCleanPhone(phone: string): string {
-  return phone.replace(/[^\d]/g, '');
+  const digits = phone.replace(/[^\d]/g, '');
+  if (!digits) return '5216567926915';
+  if (digits.length === 10) {
+    return `521${digits}`;
+  }
+  if (digits.length === 12 && digits.startsWith('52') && !digits.startsWith('521')) {
+    return `521${digits.slice(2)}`;
+  }
+  return digits;
+}
+
+function formatDisplayPhone(phone: string): string {
+  const digits = phone.replace(/[^\d]/g, '');
+  if (!digits) return '+52 1 656 792 6915';
+  if (digits.length === 10) {
+    return `+52 1 ${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6)}`;
+  }
+  if (digits.length === 13 && digits.startsWith('521')) {
+    return `+52 1 ${digits.slice(3, 6)} ${digits.slice(6, 9)} ${digits.slice(9)}`;
+  }
+  if (digits.length === 12 && digits.startsWith('52')) {
+    return `+52 1 ${digits.slice(2, 5)} ${digits.slice(5, 8)} ${digits.slice(8)}`;
+  }
+  return phone.startsWith('+') ? phone : `+${phone}`;
 }
 
 function formatTime(ts: number): string {
@@ -771,8 +794,8 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
                       <h2 className="text-lg font-extrabold text-black truncate">
                         {activeRide.passengerName}
                       </h2>
-                      <p className="font-mono text-xs text-neutral-600">
-                        {activeRide.passengerPhone}
+                      <p className="font-mono text-xs text-neutral-700 font-semibold">
+                        {formatDisplayPhone(activeRide.passengerPhone)}
                       </p>
                     </div>
                     <div className="text-right shrink-0">
