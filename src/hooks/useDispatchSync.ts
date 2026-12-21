@@ -48,6 +48,7 @@ function createInitialUnits(): TaxiUnit[] {
     status: 'offline' as UnitStatus,
     location: null,
     activeRideId: null,
+    availableSince: null,
     updatedAt: now,
   }));
 }
@@ -61,9 +62,15 @@ function loadLocalState(): DispatchState {
       if (Array.isArray(parsed.units) && parsed.units.length >= 6 && Array.isArray(parsed.rides)) {
         const hasUnit7 = parsed.units.some((u) => u.unitNumber === 7);
         const resolvedUnits = hasUnit7
-          ? parsed.units
+          ? parsed.units.map((u) => ({
+              ...u,
+              availableSince: u.availableSince ?? (u.status === 'available' ? u.updatedAt || Date.now() : null),
+            }))
           : [
-              ...parsed.units,
+              ...parsed.units.map((u) => ({
+                ...u,
+                availableSince: u.availableSince ?? (u.status === 'available' ? u.updatedAt || Date.now() : null),
+              })),
               {
                 unitNumber: 7,
                 driverName: 'Haroldo Anguiano',
@@ -72,6 +79,7 @@ function loadLocalState(): DispatchState {
                 status: 'offline' as UnitStatus,
                 location: null,
                 activeRideId: null,
+                availableSince: null,
                 updatedAt: Date.now(),
               },
             ];
@@ -169,6 +177,7 @@ function mapSupabaseUnit(row: SupabaseUnitRow): TaxiUnit {
           }
         : null,
     activeRideId: row.active_ride_id || null,
+    availableSince: row.status === 'available' ? new Date(row.updated_at).getTime() || Date.now() : null,
     updatedAt: new Date(row.updated_at).getTime() || Date.now(),
   };
 }
@@ -460,6 +469,7 @@ export function useDispatchSync() {
           driverPhone: driverPhone || u.driverPhone,
           plate: plate || u.plate,
           status: resolvedStatus,
+          availableSince: resolvedStatus === 'available' ? (u.availableSince ?? now) : null,
           updatedAt: now,
         };
       });
@@ -534,9 +544,17 @@ export function useDispatchSync() {
   // Driver toggles status (Disponible / Ocupado / Offline)
   const setUnitStatus = useCallback(
     async (unitNumber: number, status: UnitStatus): Promise<void> => {
-      const nextUnits = stateRef.current.units.map((u) =>
-        u.unitNumber === unitNumber ? { ...u, status, updatedAt: Date.now() } : u
-      );
+      const now = Date.now();
+      const nextUnits = stateRef.current.units.map((u) => {
+        if (u.unitNumber !== unitNumber) return u;
+        const availableSince =
+          status === 'available'
+            ? u.status === 'available'
+              ? u.availableSince ?? now
+              : now
+            : null;
+        return { ...u, status, availableSince, updatedAt: now };
+      });
       commitState({ ...stateRef.current, units: nextUnits });
 
       if (isSupabaseConfigured) {
@@ -690,7 +708,15 @@ export function useDispatchSync() {
 
       const nextUnits = stateRef.current.units.map((u) =>
         u.unitNumber === unitNumber
-          ? { ...u, driverName, driverPhone, status: 'busy' as UnitStatus, activeRideId: rideId, updatedAt: now }
+          ? {
+              ...u,
+              driverName,
+              driverPhone,
+              status: 'busy' as UnitStatus,
+              activeRideId: rideId,
+              availableSince: null,
+              updatedAt: now,
+            }
           : u
       );
 
@@ -774,7 +800,13 @@ export function useDispatchSync() {
         status === 'completed'
           ? stateRef.current.units.map((u) =>
               u.unitNumber === unitNumber && u.activeRideId === rideId
-                ? { ...u, activeRideId: null, status: 'available' as UnitStatus, updatedAt: now }
+                ? {
+                    ...u,
+                    activeRideId: null,
+                    status: 'available' as UnitStatus,
+                    availableSince: now,
+                    updatedAt: now,
+                  }
                 : u
             )
           : stateRef.current.units;

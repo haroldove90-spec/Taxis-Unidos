@@ -33,6 +33,7 @@ export interface TaxiUnit {
   status: UnitStatus;
   location: DriverLocation | null;
   activeRideId: string | null;
+  availableSince: number | null;
   updatedAt: number;
 }
 

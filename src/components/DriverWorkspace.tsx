@@ -1,9 +1,12 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   Car,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
   Crosshair,
   History,
   Inbox,
@@ -15,6 +18,7 @@ import {
   Power,
   Sliders,
   User,
+  Users,
   X,
 } from 'lucide-react';
 import { AppShell, type NavItem } from './AppShell';
@@ -122,6 +126,10 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileSaved, setProfileSaved] = useState(false);
 
+  // Fleet monitoring and 30s countdown state
+  const [showFleetDetails, setShowFleetDetails] = useState(false);
+  const [responseSecondsLeft, setResponseSecondsLeft] = useState(30);
+
   const lastSentRef = useRef<number>(0);
   const centeredOnceRef = useRef<boolean>(false);
 
@@ -140,6 +148,76 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
       ) ?? null
     );
   }, [myUnit, state.rides]);
+
+  // FIFO Queue: Available units without active ride, ordered by availableSince timestamp (oldest first)
+  const availableQueue = useMemo(() => {
+    return state.units
+      .filter((u) => u.status === 'available' && !u.activeRideId)
+      .sort((a, b) => {
+        const timeA = a.availableSince ?? a.updatedAt;
+        const timeB = b.availableSince ?? b.updatedAt;
+        if (timeA !== timeB) return timeA - timeB;
+        return a.unitNumber - b.unitNumber;
+      });
+  }, [state.units]);
+
+  // Current driver's position in queue (1, 2, 3...)
+  const myQueueIndex = useMemo(() => {
+    const idx = availableQueue.findIndex((u) => u.unitNumber === profile.unitNumber);
+    return idx >= 0 ? idx + 1 : null;
+  }, [availableQueue, profile.unitNumber]);
+
+  // Fleet monitoring stats for colleagues
+  const fleetStats = useMemo(() => {
+    const available = availableQueue.length;
+    const inTrip = state.units.filter((u) => u.status === 'busy' || u.activeRideId).length;
+    const offline = state.units.filter((u) => u.status === 'offline').length;
+    const activeTotal = available + inTrip;
+    return { available, inTrip, offline, activeTotal };
+  }, [availableQueue, state.units]);
+
+  // Request assigned specifically to this driver based on FIFO queue turn
+  const topRequest = useMemo(() => {
+    if (activeRide || myUnit?.status !== 'available') return null;
+
+    for (const ride of state.rides) {
+      if (ride.status !== 'searching') continue;
+      if (ride.rejectedByUnits.includes(profile.unitNumber)) continue;
+
+      // Find the first unit in availableQueue that has NOT rejected this ride
+      const nextEligibleUnit = availableQueue.find(
+        (u) => !ride.rejectedByUnits.includes(u.unitNumber)
+      );
+
+      // If the eligible unit is THIS driver, offer it!
+      if (nextEligibleUnit && nextEligibleUnit.unitNumber === profile.unitNumber) {
+        return ride;
+      }
+    }
+    return null;
+  }, [activeRide, myUnit?.status, state.rides, availableQueue, profile.unitNumber]);
+
+  // Ride in queue currently offered to someone ahead in turn
+  const pendingQueueRide = useMemo(() => {
+    if (activeRide || topRequest || myUnit?.status !== 'available') return null;
+
+    for (const ride of state.rides) {
+      if (ride.status !== 'searching') continue;
+      if (ride.rejectedByUnits.includes(profile.unitNumber)) continue;
+
+      const nextEligibleUnit = availableQueue.find(
+        (u) => !ride.rejectedByUnits.includes(u.unitNumber)
+      );
+
+      if (nextEligibleUnit && nextEligibleUnit.unitNumber !== profile.unitNumber) {
+        return {
+          ride,
+          offeredToUnit: nextEligibleUnit.unitNumber,
+        };
+      }
+    }
+    return null;
+  }, [activeRide, topRequest, myUnit?.status, state.rides, availableQueue, profile.unitNumber]);
 
   const incomingRequests = useMemo(() => {
     return state.rides.filter(
@@ -228,6 +306,28 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
     }
   };
 
+  // 30-second response countdown when a ride is offered to this unit (auto-pass to next available unit in queue)
+  useEffect(() => {
+    if (!topRequest) {
+      setResponseSecondsLeft(30);
+      return;
+    }
+
+    setResponseSecondsLeft(30);
+    const interval = setInterval(() => {
+      setResponseSecondsLeft((prev) => {
+        if (prev <= 1) {
+          clearInterval(interval);
+          void handleReject(topRequest.id);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [topRequest?.id]);
+
   const handleStepAdvance = async (nextStatus: RideStatus) => {
     if (!activeRide) return;
     setActionError('');
@@ -257,7 +357,7 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
       id: 'requests',
       label: 'Solicitudes',
       icon: Inbox,
-      badgeCount: myUnit?.status === 'available' ? incomingRequests.length : 0,
+      badgeCount: topRequest ? 1 : 0,
     },
     {
       id: 'notifications',
@@ -289,8 +389,6 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
       : activeRide
         ? activeRide.destination
         : null;
-
-  const topRequest = !activeRide && isAvailable ? incomingRequests[0] ?? null : null;
 
   return (
     <AppShell
@@ -444,6 +542,179 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
                   <p className="text-xs text-[#EB2026] px-1">
                     {gpsNotice || driverGeo.errorMessage}
                   </p>
+                )}
+              </div>
+
+              {/* Monitor de Flotilla y Turnos de Guardia (FIFO) */}
+              <div className="rounded-2xl border border-neutral-200 bg-[#F7F7F8] p-4 space-y-3 shadow-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-lg bg-black text-white flex items-center justify-center shrink-0 shadow-xs">
+                      <Users className="w-4 h-4 text-white" />
+                    </div>
+                    <div>
+                      <h3 className="text-xs font-black uppercase tracking-wider text-black">
+                        Turnos y Colegas en Línea
+                      </h3>
+                      <p className="text-[11px] text-neutral-500">
+                        {fleetStats.activeTotal} {fleetStats.activeTotal === 1 ? 'taxi conectado' : 'taxis conectados'} · {fleetStats.available} disponibles
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowFleetDetails((v) => !v)}
+                    className="text-xs font-bold text-neutral-700 hover:text-black flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-neutral-200 hover:bg-neutral-100 cursor-pointer transition-colors"
+                  >
+                    <span>{showFleetDetails ? 'Ocultar' : 'Ver Colegas'}</span>
+                    {showFleetDetails ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+
+                {/* Driver's personal Queue Position Banner */}
+                <div className={`p-3 rounded-xl border flex items-center justify-between gap-3 ${
+                  activeRide
+                    ? 'bg-blue-50 border-blue-200 text-blue-950'
+                    : isAvailable
+                      ? myQueueIndex === 1
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-950 shadow-xs'
+                        : 'bg-amber-50 border-amber-200 text-amber-950'
+                      : 'bg-neutral-100 border-neutral-200 text-neutral-600'
+                }`}>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold text-sm shrink-0 ${
+                      activeRide
+                        ? 'bg-blue-600 text-white'
+                        : isAvailable
+                          ? myQueueIndex === 1
+                            ? 'bg-emerald-600 text-white shadow-xs'
+                            : 'bg-amber-600 text-white'
+                          : 'bg-neutral-400 text-white'
+                    }`}>
+                      {activeRide ? '🚕' : isAvailable ? `#${myQueueIndex}` : '⏸'}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold truncate">
+                        {activeRide
+                          ? 'En servicio con cliente'
+                          : isAvailable
+                            ? myQueueIndex === 1
+                              ? '🏆 Eres el Turno #1 — Próximo en recibir viaje'
+                              : `Tu Turno: Posición #${myQueueIndex} en la fila`
+                            : 'Modo Ocupado (Sin turno asignado)'}
+                      </p>
+                      <p className="text-[11px] opacity-80 truncate">
+                        {activeRide
+                          ? 'Al finalizar viaje pasarás al final de la fila de disponibles'
+                          : isAvailable
+                            ? myQueueIndex === 1
+                              ? 'Cualquier nueva solicitud te llegará a ti primero'
+                              : `Esperando turno · ${myQueueIndex! - 1} ${myQueueIndex! - 1 === 1 ? 'colega adelante' : 'colegas adelante'}`
+                            : 'Activa "DISPONIBLE" para tomar turno en la fila'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {isAvailable && myQueueIndex && (
+                    <span className="font-mono text-xs font-black px-2 py-0.5 rounded-full bg-white/80 border border-current shrink-0">
+                      {myQueueIndex} / {availableQueue.length}
+                    </span>
+                  )}
+                </div>
+
+                {/* Notice when a trip is being offered to a colleague ahead */}
+                {pendingQueueRide && (
+                  <div className="p-2.5 rounded-xl bg-neutral-900 text-white text-xs flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 min-w-0 truncate">
+                      <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0 animate-spin" />
+                      <span className="truncate">
+                        Viaje ofrecido a <strong>Unidad {pendingQueueRide.offeredToUnit}</strong>. Si no acepta en 30s, pasará a ti.
+                      </span>
+                    </span>
+                    <span className="font-mono text-[11px] font-bold text-amber-400 shrink-0">
+                      ${pendingQueueRide.ride.estimatedFare} MXN
+                    </span>
+                  </div>
+                )}
+
+                {/* Expandable Colleagues List */}
+                {showFleetDetails && (
+                  <div className="pt-2 border-t border-neutral-200 space-y-2">
+                    <p className="text-[11px] font-bold text-neutral-500 uppercase tracking-wider">
+                      Estado de la Flotilla (Orden de Turno)
+                    </p>
+                    <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                      {state.units.map((unit) => {
+                        const queuePos = availableQueue.findIndex((u) => u.unitNumber === unit.unitNumber);
+                        const isMe = unit.unitNumber === profile.unitNumber;
+                        const isUnitAvailable = unit.status === 'available' && !unit.activeRideId;
+                        const isUnitBusy = unit.status === 'busy' || Boolean(unit.activeRideId);
+
+                        return (
+                          <div
+                            key={unit.unitNumber}
+                            className={`flex items-center justify-between gap-2 p-2 rounded-xl text-xs border ${
+                              isMe
+                                ? 'bg-red-50/80 border-[#EB2026]/40 font-semibold'
+                                : 'bg-white border-neutral-200'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className={`w-6 h-6 rounded-md flex items-center justify-center font-mono font-bold text-[11px] ${
+                                isUnitAvailable
+                                  ? 'bg-emerald-600 text-white'
+                                  : isUnitBusy
+                                    ? 'bg-amber-600 text-white'
+                                    : 'bg-neutral-300 text-neutral-700'
+                              }`}>
+                                {unit.unitNumber}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="font-bold text-black truncate">
+                                  Unidad {unit.unitNumber} {isMe && '(Tú)'}
+                                  {unit.driverName && <span className="font-normal text-neutral-600 ml-1">· {unit.driverName}</span>}
+                                </p>
+                                <p className="text-[10px] text-neutral-500">
+                                  Placa: {unit.plate || `TU-${unit.unitNumber}0${unit.unitNumber}`}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {isUnitAvailable ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">
+                                  Turno #{queuePos + 1}
+                                </span>
+                              ) : isUnitBusy ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold text-[10px]">
+                                  En viaje
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-neutral-200 text-neutral-600 font-medium text-[10px]">
+                                  Pausado
+                                </span>
+                              )}
+
+                              {unit.driverPhone && !isMe && (
+                                <a
+                                  href={`https://wa.me/${formatCleanPhone(unit.driverPhone)}?text=${encodeURIComponent(
+                                    `Hola colega de Unidad ${unit.unitNumber}, te contacto desde la app Taxis Unidos.`
+                                  )}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="p-1 rounded-lg text-emerald-600 hover:bg-emerald-50 transition-colors"
+                                  title="Enviar WhatsApp al colega"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5" />
+                                </a>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
                 )}
               </div>
 
@@ -603,8 +874,9 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
                 /* Incoming Ride Request Card */
                 <div className="rounded-2xl border-2 border-[#EB2026] bg-white p-4 sm:p-5 space-y-4 shadow-md">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-extrabold text-[#EB2026] uppercase tracking-wide">
-                      Nueva solicitud de viaje
+                    <span className="text-xs font-black text-[#EB2026] uppercase tracking-wide flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#EB2026] animate-ping" />
+                      <span>🏆 ES TU TURNO · Turno #1 en fila</span>
                     </span>
                     <span className="font-mono text-2xl font-bold text-black tabular-nums">
                       ${topRequest.estimatedFare}{' '}
@@ -612,6 +884,23 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
                         {FARE_CONFIG.currency}
                       </span>
                     </span>
+                  </div>
+
+                  {/* 30s Countdown timer bar */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-xs text-amber-800 font-semibold">
+                      <span className="flex items-center gap-1">
+                        <Clock className="w-3.5 h-3.5 animate-spin text-amber-600" />
+                        <span>Tienes {responseSecondsLeft}s para responder (o pasará al siguiente colega)</span>
+                      </span>
+                      <span className="font-mono font-bold">{responseSecondsLeft}s</span>
+                    </div>
+                    <div className="w-full h-1.5 rounded-full bg-neutral-200 overflow-hidden">
+                      <div
+                        className="h-full bg-[#EB2026] transition-all duration-1000 ease-linear rounded-full"
+                        style={{ width: `${(responseSecondsLeft / 30) * 100}%` }}
+                      />
+                    </div>
                   </div>
 
                   <div>
@@ -642,7 +931,7 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
                       className="min-h-[50px] rounded-xl border border-neutral-300 bg-white hover:bg-neutral-100 text-black font-semibold text-sm flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <X className="w-4 h-4" />
-                      <span>Rechazar</span>
+                      <span>Pasar turno a colega</span>
                     </button>
                     <button
                       type="button"
@@ -651,7 +940,7 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
                       className="min-h-[50px] rounded-xl bg-[#EB2026] hover:bg-[#C8191E] text-white font-bold text-sm flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <Check className="w-4 h-4" />
-                      <span>Aceptar</span>
+                      <span>Aceptar viaje</span>
                     </button>
                   </div>
                 </div>
@@ -683,7 +972,7 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
                     <div className="flex items-center gap-2">
                       <span className="w-2.5 h-2.5 rounded-full bg-[#EB2026] animate-ping" />
                       <span className="text-xs font-black uppercase tracking-wider text-[#EB2026]">
-                        Nueva Solicitud de Viaje
+                        🏆 ES TU TURNO · Turno #1 en fila
                       </span>
                     </div>
                     <span className="font-mono text-2xl font-bold tabular-nums text-white">
@@ -692,6 +981,23 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
                         {FARE_CONFIG.currency}
                       </span>
                     </span>
+                  </div>
+
+                  {/* 30-second response countdown bar */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] font-mono text-amber-300">
+                      <span className="flex items-center gap-1 font-sans font-bold">
+                        <Clock className="w-3.5 h-3.5 animate-spin text-amber-400" />
+                        <span>Tienes {responseSecondsLeft}s para responder o pasará a colega</span>
+                      </span>
+                      <span>{responseSecondsLeft}s</span>
+                    </div>
+                    <div className="w-full h-1.5 rounded-full bg-neutral-800 overflow-hidden">
+                      <div
+                        className="h-full bg-amber-400 transition-all duration-1000 ease-linear rounded-full"
+                        style={{ width: `${(responseSecondsLeft / 30) * 100}%` }}
+                      />
+                    </div>
                   </div>
 
                   <div className="text-xs text-neutral-300 space-y-1">
@@ -709,16 +1015,16 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
                       type="button"
                       disabled={busyAction}
                       onClick={() => void handleReject(topRequest.id)}
-                      className="min-h-[52px] rounded-xl border border-neutral-700 bg-neutral-900 hover:bg-neutral-800 text-white font-bold text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                      className="min-h-[52px] rounded-xl border border-neutral-700 bg-neutral-900 hover:bg-neutral-800 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                     >
                       <X className="w-4 h-4 text-neutral-400" />
-                      <span>Rechazar</span>
+                      <span>Pasar turno</span>
                     </button>
                     <button
                       type="button"
                       disabled={busyAction}
                       onClick={() => void handleAccept(topRequest)}
-                      className="min-h-[52px] rounded-xl bg-[#EB2026] hover:bg-[#C8191E] active:scale-[0.98] text-white font-black text-base flex items-center justify-center gap-2 shadow-xl shadow-red-900/50 cursor-pointer transition-transform"
+                      className="min-h-[52px] rounded-xl bg-[#EB2026] hover:bg-[#C8191E] active:scale-[0.98] text-white font-black text-sm sm:text-base flex items-center justify-center gap-2 shadow-xl shadow-red-900/50 cursor-pointer transition-transform"
                     >
                       <Check className="w-5 h-5 stroke-[3]" />
                       <span>ACEPTAR VIAJE</span>
@@ -800,55 +1106,84 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {incomingRequests.map((ride) => (
-                <article
-                  key={ride.id}
-                  className="rounded-2xl bg-white border border-neutral-200 p-5 space-y-4 flex flex-col justify-between"
-                >
-                  <div className="space-y-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <h2 className="text-lg font-bold text-black">{ride.passengerName}</h2>
-                        <p className="font-mono text-xs text-neutral-500 tabular-nums">
-                          {ride.distanceKm} km · {ride.durationMin} min · {formatTime(ride.createdAt)}
+              {incomingRequests.map((ride) => {
+                const nextEligibleUnit = availableQueue.find(
+                  (u) => !ride.rejectedByUnits.includes(u.unitNumber)
+                );
+                const isMyTurnForThisRide = nextEligibleUnit?.unitNumber === profile.unitNumber;
+
+                return (
+                  <article
+                    key={ride.id}
+                    className={`rounded-2xl bg-white border p-5 space-y-4 flex flex-col justify-between shadow-xs ${
+                      isMyTurnForThisRide ? 'border-[#EB2026] ring-2 ring-[#EB2026]/20' : 'border-neutral-200'
+                    }`}
+                  >
+                    <div className="space-y-3">
+                      {isMyTurnForThisRide ? (
+                        <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs font-bold flex items-center justify-between">
+                          <span className="flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-full bg-emerald-600 animate-ping" />
+                            <span>🏆 Es tu turno para aceptar</span>
+                          </span>
+                          <span className="font-mono text-emerald-700">⏳ {responseSecondsLeft}s</span>
+                        </div>
+                      ) : (
+                        <div className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center justify-between">
+                          <span className="flex items-center gap-1.5 truncate">
+                            <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                            <span className="truncate">
+                              Turno ofrecido a <strong>Unidad {nextEligibleUnit?.unitNumber || 'Colega'}</strong>
+                            </span>
+                          </span>
+                          <span className="font-semibold shrink-0">Tu turno: #{myQueueIndex ?? '-'}</span>
+                        </div>
+                      )}
+
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <h2 className="text-lg font-bold text-black">{ride.passengerName}</h2>
+                          <p className="font-mono text-xs text-neutral-500 tabular-nums">
+                            {ride.distanceKm} km · {ride.durationMin} min · {formatTime(ride.createdAt)}
+                          </p>
+                        </div>
+                        <span className="font-mono text-2xl font-bold text-[#EB2026] tabular-nums">
+                          ${ride.estimatedFare}
+                        </span>
+                      </div>
+
+                      <div className="space-y-2 text-sm">
+                        <p className="text-black">
+                          <strong className="font-semibold">Origen:</strong> {ride.origin.address}
+                        </p>
+                        <p className="text-neutral-700">
+                          <strong className="font-semibold">Destino:</strong>{' '}
+                          {ride.destination.address}
                         </p>
                       </div>
-                      <span className="font-mono text-2xl font-bold text-[#EB2026] tabular-nums">
-                        ${ride.estimatedFare}
-                      </span>
                     </div>
 
-                    <div className="space-y-2 text-sm">
-                      <p className="text-black">
-                        <strong className="font-semibold">Origen:</strong> {ride.origin.address}
-                      </p>
-                      <p className="text-neutral-700">
-                        <strong className="font-semibold">Destino:</strong>{' '}
-                        {ride.destination.address}
-                      </p>
+                    <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-neutral-100">
+                      <button
+                        type="button"
+                        disabled={busyAction || !isMyTurnForThisRide}
+                        onClick={() => void handleReject(ride.id)}
+                        className="min-h-[46px] rounded-xl border border-neutral-300 bg-white hover:bg-neutral-100 disabled:opacity-50 text-black font-semibold text-sm cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        Pasar turno
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyAction || Boolean(activeRide) || !isMyTurnForThisRide}
+                        onClick={() => void handleAccept(ride)}
+                        className="min-h-[46px] rounded-xl bg-[#EB2026] hover:bg-[#C8191E] disabled:bg-neutral-300 disabled:text-neutral-500 text-white font-bold text-sm cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        {isMyTurnForThisRide ? 'Aceptar viaje' : 'Esperando turno'}
+                      </button>
                     </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-neutral-100">
-                    <button
-                      type="button"
-                      disabled={busyAction}
-                      onClick={() => void handleReject(ride.id)}
-                      className="min-h-[46px] rounded-xl border border-neutral-300 bg-white hover:bg-neutral-100 text-black font-semibold text-sm cursor-pointer"
-                    >
-                      Rechazar
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyAction || Boolean(activeRide)}
-                      onClick={() => void handleAccept(ride)}
-                      className="min-h-[46px] rounded-xl bg-[#EB2026] hover:bg-[#C8191E] disabled:bg-neutral-300 text-white font-bold text-sm cursor-pointer"
-                    >
-                      Aceptar viaje
-                    </button>
-                  </div>
-                </article>
-              ))}
+                  </article>
+                );
+              })}
             </div>
           )}
         </div>
