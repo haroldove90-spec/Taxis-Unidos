@@ -9,7 +9,7 @@ import { Car, Crosshair } from 'lucide-react';
 import { RouteLayer, type RouteMetrics } from './RouteLayer';
 import type { GeoPoint, TaxiUnit } from '../types';
 
-export const DEFAULT_MAP_CENTER: GeoPoint = { lat: 19.4326, lng: -99.1332 };
+export const DEFAULT_MAP_CENTER: GeoPoint = { lat: 31.6904, lng: -106.4245 }; // Ciudad Juarez, Chihuahua
 
 interface TaxiLiveMapProps {
   center: GeoPoint;
@@ -38,7 +38,8 @@ const CameraController: React.FC<{
 }> = ({ target, nonce, center, userLocation }) => {
   const map = useMap();
   const lastNonceRef = useRef(0);
-  const initialCenteredRef = useRef(false);
+  const userLocationCenteredRef = useRef(false);
+  const initialCenterDoneRef = useRef(false);
 
   useEffect(() => {
     if (!map) return;
@@ -54,19 +55,24 @@ const CameraController: React.FC<{
       return;
     }
 
-    // 2. Initial automatic pan as soon as user's location is resolved
-    if (!initialCenteredRef.current) {
-      const liveTarget =
-        userLocation ||
-        (center.lat !== DEFAULT_MAP_CENTER.lat || center.lng !== DEFAULT_MAP_CENTER.lng ? center : null) ||
-        target;
-      if (liveTarget) {
-        initialCenteredRef.current = true;
-        map.panTo(liveTarget);
-        const currentZoom = map.getZoom();
-        if (!currentZoom || currentZoom < 15) {
-          map.setZoom(16);
-        }
+    // 2. Automatic pan as soon as live userLocation resolves
+    if (userLocation && !userLocationCenteredRef.current) {
+      userLocationCenteredRef.current = true;
+      map.panTo(userLocation);
+      const currentZoom = map.getZoom();
+      if (!currentZoom || currentZoom < 15) {
+        map.setZoom(16);
+      }
+      return;
+    }
+
+    // 3. Fallback initial pan to center on mount
+    if (!initialCenterDoneRef.current && center) {
+      initialCenterDoneRef.current = true;
+      map.panTo(center);
+      const currentZoom = map.getZoom();
+      if (!currentZoom || currentZoom < 13) {
+        map.setZoom(14);
       }
     }
   }, [map, target, nonce, center, userLocation]);

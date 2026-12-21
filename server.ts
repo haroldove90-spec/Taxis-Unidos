@@ -161,14 +161,9 @@ async function startServer() {
 
   server.on('upgrade', (request, socket, head) => {
     try {
-      const url = new URL(request.url || '', `http://${request.headers.host || 'localhost'}`);
-      if (url.pathname === '/ws') {
-        wss.handleUpgrade(request, socket, head, (ws) => {
-          wss.emit('connection', ws, request);
-        });
-        return;
-      }
-      socket.destroy();
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request);
+      });
     } catch {
       socket.destroy();
     }
@@ -652,8 +647,8 @@ async function startServer() {
       // ignore
     }
 
-    // Default CDMX center
-    res.json({ lat: 19.4326, lng: -99.1332, accuracy: 5000 });
+    // Default Ciudad Juarez center
+    res.json({ lat: 31.6904, lng: -106.4245, accuracy: 3000 });
   });
 
   // Vite dev middleware or static production serving

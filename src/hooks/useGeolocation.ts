@@ -16,41 +16,68 @@ interface UseGeolocationOptions {
   onFix?: (fix: GeolocationFix) => void;
 }
 
+// Default fallback to Ciudad Juarez, Chihuahua if offline/no coordinates
+const JUAREZ_DEFAULT = { lat: 31.6904, lng: -106.4245 };
+
 /**
- * High-reliability geolocation hook for Mobile & Desktop.
- * 1. Checks fast cached/network Wi-Fi position (completes in < 200ms).
- * 2. In parallel, starts precise GPS watchPosition.
- * 3. If hardware GPS times out or is denied, falls back to server IP geolocation in < 2s.
+ * High-reliability geolocation hook for Mobile (iOS/Android) and Desktop browsers.
+ * - Always prioritizes real satellite GPS coordinates (enableHighAccuracy).
+ * - Accepts fast initial network/Wi-Fi fix without locking out later high-precision GPS fixes.
+ * - Never lets temporary IP estimates overwrite or block true hardware GPS.
+ * - Handles browser permission denials with clear instructional status.
  */
 export function useGeolocation({ enabled, onFix }: UseGeolocationOptions) {
   const [position, setPosition] = useState<GeolocationFix | null>(null);
   const [status, setStatus] = useState<GeolocationStatus>('idle');
   const [errorMessage, setErrorMessage] = useState('');
+  const [permissionDenied, setPermissionDenied] = useState(false);
 
   const onFixRef = useRef(onFix);
   onFixRef.current = onFix;
 
-  const hasFixRef = useRef(false);
+  const hasGpsFixRef = useRef(false);
+  const bestAccuracyRef = useRef<number>(Infinity);
 
   const emitFix = useCallback((fix: GeolocationFix) => {
-    hasFixRef.current = true;
+    // If we already have a high precision GPS fix (< 50m), don't downgrade to an IP fix
+    if (fix.source === 'ip' && hasGpsFixRef.current) {
+      return;
+    }
+
+    if (fix.source === 'gps') {
+      hasGpsFixRef.current = true;
+    }
+
+    // Keep track of best accuracy
+    if (typeof fix.accuracy === 'number' && fix.accuracy > 0) {
+      bestAccuracyRef.current = Math.min(bestAccuracyRef.current, fix.accuracy);
+    }
+
     setPosition(fix);
     setStatus('active');
     setErrorMessage('');
+    setPermissionDenied(false);
     onFixRef.current?.(fix);
   }, []);
 
   const fetchIpLocationFallback = useCallback(async () => {
+    // Only call fallback if no real GPS fix has been obtained
+    if (hasGpsFixRef.current) return false;
+
     try {
       const res = await fetch('/api/ip-location');
       if (res.ok) {
         const data = (await res.json()) as { lat?: number; lng?: number; accuracy?: number };
-        if (typeof data.lat === 'number' && typeof data.lng === 'number' && !hasFixRef.current) {
+        if (
+          typeof data.lat === 'number' &&
+          typeof data.lng === 'number' &&
+          !hasGpsFixRef.current
+        ) {
           emitFix({
             lat: data.lat,
             lng: data.lng,
             heading: null,
-            accuracy: data.accuracy || 2000,
+            accuracy: data.accuracy || 3000,
             timestamp: Date.now(),
             source: 'ip',
           });
@@ -60,6 +87,18 @@ export function useGeolocation({ enabled, onFix }: UseGeolocationOptions) {
     } catch {
       // ignore
     }
+
+    // Last resort fallback: Ciudad Juarez, Chihuahua
+    if (!hasGpsFixRef.current) {
+      emitFix({
+        lat: JUAREZ_DEFAULT.lat,
+        lng: JUAREZ_DEFAULT.lng,
+        heading: null,
+        accuracy: 5000,
+        timestamp: Date.now(),
+        source: 'ip',
+      });
+    }
     return false;
   }, [emitFix]);
 
@@ -68,6 +107,8 @@ export function useGeolocation({ enabled, onFix }: UseGeolocationOptions) {
     setErrorMessage('');
 
     if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+      setStatus('unavailable');
+      setErrorMessage('Este dispositivo o navegador no soporta geolocalización.');
       void fetchIpLocationFallback();
       return;
     }
@@ -75,22 +116,24 @@ export function useGeolocation({ enabled, onFix }: UseGeolocationOptions) {
     // 1. Fast path: low-accuracy / cached network position (completes almost instantaneously)
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        emitFix({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          heading: pos.coords.heading ?? null,
-          accuracy: pos.coords.accuracy ?? null,
-          timestamp: pos.timestamp,
-          source: 'network',
-        });
+        if (!hasGpsFixRef.current) {
+          emitFix({
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            heading: pos.coords.heading ?? null,
+            accuracy: pos.coords.accuracy ?? null,
+            timestamp: pos.timestamp,
+            source: 'network',
+          });
+        }
       },
       () => {
         // Fallback silently if cached position not available
       },
-      { enableHighAccuracy: false, timeout: 3500, maximumAge: 300000 }
+      { enableHighAccuracy: false, timeout: 4000, maximumAge: 180000 }
     );
 
-    // 2. High-accuracy GPS request in parallel
+    // 2. High-accuracy GPS request in parallel (up to 12s for mobile cold start)
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         emitFix({
@@ -105,28 +148,43 @@ export function useGeolocation({ enabled, onFix }: UseGeolocationOptions) {
       (err) => {
         if (err.code === err.PERMISSION_DENIED) {
           setStatus('denied');
-          setErrorMessage('Permiso de GPS no concedido. Usando ubicación de red.');
+          setPermissionDenied(true);
+          setErrorMessage(
+            'Permiso de ubicación bloqueado en el navegador. Haz clic en el candado 🔒 de la barra de direcciones y selecciona "Permitir ubicación".'
+          );
           void fetchIpLocationFallback();
-        } else if (!hasFixRef.current) {
-          void fetchIpLocationFallback();
+        } else if (err.code === err.POSITION_UNAVAILABLE) {
+          setStatus('unavailable');
+          setErrorMessage(
+            'Señal de GPS no disponible en este momento. Verifica que la "Ubicación" de tu teléfono esté encendida.'
+          );
+          if (!hasGpsFixRef.current) {
+            void fetchIpLocationFallback();
+          }
+        } else if (err.code === err.TIMEOUT) {
+          if (!hasGpsFixRef.current) {
+            void fetchIpLocationFallback();
+          }
         }
       },
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 15000 }
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 10000 }
     );
 
-    // 3. Fallback timer: if after 2200ms no fix has arrived, request IP location
-    setTimeout(() => {
-      if (!hasFixRef.current) {
+    // 3. Generous fallback timer: only if no fix at all after 6 seconds
+    const fallbackTimer = setTimeout(() => {
+      if (!hasGpsFixRef.current && status !== 'active') {
         void fetchIpLocationFallback();
       }
-    }, 2200);
-  }, [emitFix, fetchIpLocationFallback]);
+    }, 6000);
+
+    return () => clearTimeout(fallbackTimer);
+  }, [emitFix, fetchIpLocationFallback, status]);
 
   useEffect(() => {
     if (!enabled) return;
 
     // Trigger immediate detection on mount
-    requestNow();
+    const cleanupTimer = requestNow();
 
     if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
       return;
@@ -144,34 +202,50 @@ export function useGeolocation({ enabled, onFix }: UseGeolocationOptions) {
           source: 'gps',
         });
       },
-      () => {
-        // Ignore transient watch errors
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          setStatus('denied');
+          setPermissionDenied(true);
+          setErrorMessage(
+            'Permiso de ubicación bloqueado. Toca el candado 🔒 en tu navegador y activa la ubicación.'
+          );
+        }
       },
       {
         enableHighAccuracy: true,
-        maximumAge: 5000,
+        maximumAge: 4000,
         timeout: 15000,
       }
     );
 
-    // Listen for browser permission grant
+    // Listen for browser permission status change (e.g., user toggles permission in settings)
     let permStatus: PermissionStatus | null = null;
     const handlePermChange = () => {
       if (permStatus?.state === 'granted') {
+        setPermissionDenied(false);
         requestNow();
+      } else if (permStatus?.state === 'denied') {
+        setStatus('denied');
+        setPermissionDenied(true);
       }
     };
+
     if (navigator.permissions?.query) {
       navigator.permissions
         .query({ name: 'geolocation' })
         .then((ps) => {
           permStatus = ps;
+          if (ps.state === 'denied') {
+            setPermissionDenied(true);
+            setStatus('denied');
+          }
           ps.addEventListener('change', handlePermChange);
         })
         .catch(() => {});
     }
 
     return () => {
+      cleanupTimer?.();
       navigator.geolocation.clearWatch(watchId);
       permStatus?.removeEventListener('change', handlePermChange);
     };
@@ -181,6 +255,7 @@ export function useGeolocation({ enabled, onFix }: UseGeolocationOptions) {
     position,
     status,
     errorMessage,
+    permissionDenied,
     requestNow,
   };
 }

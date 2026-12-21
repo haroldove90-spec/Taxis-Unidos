@@ -315,6 +315,13 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
               center={mapCenter}
               focusTarget={focusTarget}
               focusNonce={focusNonce}
+              userLocation={
+                driverGeo.position
+                  ? { lat: driverGeo.position.lat, lng: driverGeo.position.lng }
+                  : myUnit?.location
+                    ? { lat: myUnit.location.lat, lng: myUnit.location.lng }
+                    : null
+              }
               origin={activeRide?.origin ?? topRequest?.origin ?? null}
               destination={activeRide?.destination ?? topRequest?.destination ?? null}
               units={state.units}
@@ -327,7 +334,11 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
                 const target =
                   (driverGeo.position
                     ? { lat: driverGeo.position.lat, lng: driverGeo.position.lng }
-                    : null) || mapCenter;
+                    : null) ||
+                  (myUnit?.location
+                    ? { lat: myUnit.location.lat, lng: myUnit.location.lng }
+                    : null) ||
+                  mapCenter;
                 setFocusTarget(target);
                 setFocusNonce((n) => n + 1);
               }}
@@ -398,6 +409,10 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
                         lastSentRef.current = 0;
                         centeredOnceRef.current = false;
                         driverGeo.requestNow();
+                        if (driverGeo.position) {
+                          setFocusTarget({ lat: driverGeo.position.lat, lng: driverGeo.position.lng });
+                          setFocusNonce((n) => n + 1);
+                        }
                       }}
                       className="inline-flex items-center gap-1 font-semibold text-[#EB2026] hover:text-[#C8191E] whitespace-nowrap cursor-pointer"
                     >
@@ -414,7 +429,18 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
                   </div>
                 </div>
 
-                {(gpsNotice || driverGeo.errorMessage) && (
+                {driverGeo.permissionDenied && (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs space-y-1">
+                    <p className="font-bold text-amber-900">
+                      ⚠️ Permiso de GPS bloqueado en tu navegador
+                    </p>
+                    <p className="text-amber-800 leading-relaxed">
+                      Para transmitir tu ubicación en vivo, toca el candado 🔒 en la barra superior de tu navegador y activa <strong>"Permitir ubicación"</strong>.
+                    </p>
+                  </div>
+                )}
+
+                {(gpsNotice || driverGeo.errorMessage) && !driverGeo.permissionDenied && (
                   <p className="text-xs text-[#EB2026] px-1">
                     {gpsNotice || driverGeo.errorMessage}
                   </p>

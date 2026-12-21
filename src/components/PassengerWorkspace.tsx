@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Bell,
   Car,
   CheckCircle2,
@@ -212,15 +213,24 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
     [reverseGeocode]
   );
 
+  const lastSourceRef = useRef<'gps' | 'network' | 'ip' | null>(null);
+
   const handlePassengerGpsFix = useCallback(
     (fix: GeolocationFix) => {
       setMapCenter({ lat: fix.lat, lng: fix.lng });
 
-      // Auto-populate Origin on the very first GPS fix or when user tapped "Usar mi ubicación actual"
-      if (
+      // Auto-populate Origin on first fix, manual locate, or when refining from IP/network to real GPS
+      const isBetterGpsRefinement =
+        fix.source === 'gps' && lastSourceRef.current !== 'gps' && !userEditedOriginRef.current;
+
+      const shouldPopulate =
         pendingManualLocateRef.current ||
-        (!autoFilledOriginRef.current && !userEditedOriginRef.current)
-      ) {
+        (!autoFilledOriginRef.current && !userEditedOriginRef.current) ||
+        isBetterGpsRefinement;
+
+      lastSourceRef.current = fix.source || null;
+
+      if (shouldPopulate) {
         autoFilledOriginRef.current = true;
         pendingManualLocateRef.current = false;
         void applyOriginFromCoords(fix.lat, fix.lng);
@@ -446,7 +456,24 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
                       </p>
                     )}
 
-                    {geo.errorMessage && !originPlace && (
+                    {geo.permissionDenied ? (
+                      <div className="mt-2.5 p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs space-y-1.5">
+                        <div className="flex items-center gap-1.5 font-bold text-amber-900">
+                          <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+                          <span>Permiso de ubicación bloqueado en el navegador</span>
+                        </div>
+                        <p className="text-amber-800 leading-relaxed">
+                          Para detectar tu calle exacta, toca el icono de candado 🔒 en la barra superior de tu navegador y activa <strong>"Permitir ubicación"</strong>.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={handleUseCurrentLocation}
+                          className="px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white font-bold text-xs cursor-pointer transition-colors"
+                        >
+                          Ya lo activé, Reintentar GPS
+                        </button>
+                      </div>
+                    ) : geo.errorMessage && !originPlace ? (
                       <div className="mt-2 flex items-center justify-between gap-2 text-xs text-[#EB2026]">
                         <span>{geo.errorMessage}</span>
                         <button
@@ -457,7 +484,7 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
                           Reintentar
                         </button>
                       </div>
-                    )}
+                    ) : null}
                   </div>
 
                   <div className="space-y-3.5">
