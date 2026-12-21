@@ -347,7 +347,7 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
 
           {/* Driver Controls & Step-by-Step Workflow */}
           <div className="order-2 lg:order-1 relative z-10 flex-1 bg-white border-t lg:border-t-0 lg:border-r border-neutral-200 flex flex-col lg:h-full lg:overflow-y-auto">
-            <div className="p-4 sm:p-6 pb-28 lg:pb-24 space-y-5 flex-1">
+            <div className="p-4 sm:p-6 pb-48 lg:pb-24 space-y-5 flex-1">
               {/* Big Availability Switch */}
               <div className="space-y-3">
                 <button
@@ -673,9 +673,9 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
             </div>
           </div>
 
-          {/* Floating Actions Dock: No scrolling needed for Aceptar/Rechazar, Ya Llegué, Iniciar Viaje, or Finalizar Viaje */}
+          {/* Floating Actions Dock: Positioned cleanly above mobile bottom navigation bar */}
           {(topRequest || activeRide) && (
-            <div className="fixed inset-x-3 bottom-3 sm:bottom-4 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[460px] z-40 pointer-events-auto">
+            <div className="fixed inset-x-3 bottom-[72px] sm:bottom-20 lg:bottom-6 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[460px] z-50 pointer-events-auto">
               {/* Case 1: Incoming Request Floating Card */}
               {!activeRide && topRequest && (
                 <div className="rounded-2xl bg-black text-white p-4 shadow-2xl border-2 border-[#EB2026] animate-bounce-short space-y-3">

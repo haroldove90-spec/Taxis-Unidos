@@ -461,7 +461,7 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
 
           {/* Control Panel (Below map on Mobile/Tablet, Left Full-Height Sidebar on Desktop) */}
           <div className="order-2 lg:order-1 relative z-10 flex-1 bg-white border-t lg:border-t-0 lg:border-r border-neutral-200 flex flex-col lg:h-full lg:overflow-y-auto">
-            <div className="p-4 sm:p-6 space-y-5 flex-1">
+            <div className="p-4 sm:p-6 pb-36 lg:pb-12 space-y-5 flex-1">
               {!activeRide ? (
                 <>
                   <div>
@@ -885,7 +885,7 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
 
           {/* Floating Arrival & Cash Payment Modal */}
           {activeRide && activeRide.status === 'completed' && (
-            <div className="fixed inset-x-3 bottom-4 sm:bottom-6 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[460px] z-50 animate-bounce-short">
+            <div className="fixed inset-x-3 bottom-[72px] sm:bottom-20 lg:bottom-6 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[460px] z-50 animate-bounce-short">
               <div className="rounded-3xl bg-black text-white p-5 sm:p-6 shadow-2xl border-2 border-[#EB2026] space-y-4">
                 <div className="flex items-center gap-3.5">
                   <div className="w-12 h-12 rounded-2xl bg-[#EB2026] text-white flex items-center justify-center shrink-0 shadow-lg shadow-red-900/50">
