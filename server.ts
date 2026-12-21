@@ -157,7 +157,16 @@ async function startServer() {
   });
 
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({
+    noServer: true,
+    handleProtocols: (protocols) => {
+      // Accept requested subprotocols (e.g. 'vite-hmr') cleanly
+      for (const p of protocols) {
+        return p;
+      }
+      return false;
+    },
+  });
 
   server.on('upgrade', (request, socket, head) => {
     try {

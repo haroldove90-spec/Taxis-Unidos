@@ -16,6 +16,43 @@
           }
           origError.apply(console, arguments);
         };
+
+        var OriginalWebSocket = window.WebSocket;
+        if (OriginalWebSocket) {
+          window.WebSocket = function (url, protocols) {
+            var isViteHmr =
+              protocols === 'vite-hmr' ||
+              (Array.isArray(protocols) && protocols.indexOf('vite-hmr') !== -1) ||
+              (typeof url === 'string' && (url.indexOf('vite') !== -1 || url.indexOf('hmr') !== -1));
+
+            if (isViteHmr) {
+              var dummy = document.createElement('span');
+              dummy.binaryType = 'blob';
+              dummy.readyState = 1;
+              dummy.bufferedAmount = 0;
+              dummy.extensions = '';
+              dummy.protocol = 'vite-hmr';
+              dummy.url = String(url);
+              dummy.send = function () {};
+              dummy.close = function () {
+                dummy.readyState = 3;
+                if (dummy.onclose) dummy.onclose({ wasClean: true });
+              };
+              setTimeout(function () {
+                dummy.readyState = 1;
+                if (dummy.onopen) dummy.onopen({ type: 'open' });
+                dummy.dispatchEvent(new Event('open'));
+              }, 30);
+              return dummy;
+            }
+            return new OriginalWebSocket(url, protocols);
+          };
+          window.WebSocket.prototype = OriginalWebSocket.prototype;
+          window.WebSocket.CONNECTING = 0;
+          window.WebSocket.OPEN = 1;
+          window.WebSocket.CLOSING = 2;
+          window.WebSocket.CLOSED = 3;
+        }
       })();
       window.addEventListener('error', function (e) {
         if (e && e.message && (e.message.indexOf('WebSocket') !== -1 || e.message.indexOf('@vite/client') !== -1 || e.message.indexOf('[vite]') !== -1)) {
