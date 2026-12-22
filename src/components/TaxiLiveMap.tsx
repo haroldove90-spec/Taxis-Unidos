@@ -9,7 +9,7 @@ import { Car, Crosshair } from 'lucide-react';
 import { RouteLayer, type RouteMetrics } from './RouteLayer';
 import type { GeoPoint, TaxiUnit } from '../types';
 
-export const DEFAULT_MAP_CENTER: GeoPoint = { lat: 31.6904, lng: -106.4245 }; // Ciudad Juarez, Chihuahua
+export const DEFAULT_MAP_CENTER: GeoPoint = { lat: 27.6784, lng: -105.1714 }; // Ciudad Camargo, Chihuahua
 
 interface TaxiLiveMapProps {
   center: GeoPoint;

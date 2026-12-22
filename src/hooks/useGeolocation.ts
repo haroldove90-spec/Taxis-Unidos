@@ -16,8 +16,8 @@ interface UseGeolocationOptions {
   onFix?: (fix: GeolocationFix) => void;
 }
 
-// Default fallback to Ciudad Juarez, Chihuahua if offline/no coordinates
-const JUAREZ_DEFAULT = { lat: 31.6904, lng: -106.4245 };
+// Default fallback to Ciudad Camargo, Chihuahua if offline/no coordinates
+const CAMARGO_DEFAULT = { lat: 27.6784, lng: -105.1714 };
 
 /**
  * High-reliability geolocation hook for Mobile (iOS/Android) and Desktop browsers.
@@ -91,11 +91,11 @@ export function useGeolocation({ enabled, onFix }: UseGeolocationOptions) {
       // ignore
     }
 
-    // Last resort fallback: Ciudad Juarez, Chihuahua
+    // Last resort fallback: Ciudad Camargo, Chihuahua
     if (!hasGpsFixRef.current) {
       emitFix({
-        lat: JUAREZ_DEFAULT.lat,
-        lng: JUAREZ_DEFAULT.lng,
+        lat: CAMARGO_DEFAULT.lat,
+        lng: CAMARGO_DEFAULT.lng,
         heading: null,
         accuracy: 5000,
         timestamp: Date.now(),

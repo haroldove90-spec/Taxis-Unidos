@@ -163,12 +163,19 @@ interface SupabaseRideRow {
 }
 
 function mapSupabaseUnit(row: SupabaseUnitRow): TaxiUnit {
+  const updatedAtMs = new Date(row.updated_at).getTime() || Date.now();
+  // Units that have not sent heartbeat/GPS in > 10 minutes are considered offline
+  const isStale =
+    (row.status === 'available' || row.status === 'busy') &&
+    Date.now() - updatedAtMs > 10 * 60 * 1000;
+  const resolvedStatus: UnitStatus = isStale ? 'offline' : ((row.status as UnitStatus) || 'offline');
+
   return {
     unitNumber: row.unit_number,
     driverName: row.driver_name || '',
     driverPhone: row.driver_phone || '5216567926915',
     plate: row.plate || `TU-${row.unit_number}0${row.unit_number}`,
-    status: (row.status as UnitStatus) || 'offline',
+    status: resolvedStatus,
     location:
       typeof row.lat === 'number' && typeof row.lng === 'number'
         ? {
@@ -176,12 +183,12 @@ function mapSupabaseUnit(row: SupabaseUnitRow): TaxiUnit {
             lng: row.lng,
             heading: row.heading,
             accuracy: row.accuracy,
-            updatedAt: new Date(row.updated_at).getTime() || Date.now(),
+            updatedAt: updatedAtMs,
           }
         : null,
-    activeRideId: row.active_ride_id || null,
-    availableSince: row.status === 'available' ? new Date(row.updated_at).getTime() || Date.now() : null,
-    updatedAt: new Date(row.updated_at).getTime() || Date.now(),
+    activeRideId: isStale ? null : row.active_ride_id || null,
+    availableSince: resolvedStatus === 'available' ? updatedAtMs : null,
+    updatedAt: updatedAtMs,
   };
 }
 

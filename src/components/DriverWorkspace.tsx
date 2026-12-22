@@ -155,6 +155,7 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
 
   const lastSentRef = useRef<number>(0);
   const centeredOnceRef = useRef<boolean>(false);
+  const hasCenteredHardwareGpsRef = useRef<boolean>(false);
 
   const myUnit = useMemo(
     () => state.units.find((u) => u.unitNumber === profile.unitNumber) ?? state.units[0],
@@ -174,15 +175,22 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
 
   // FIFO Queue: Available units without active ride, ordered by availableSince timestamp (oldest first)
   const availableQueue = useMemo(() => {
+    const now = Date.now();
     return state.units
-      .filter((u) => u.status === 'available' && !u.activeRideId)
+      .filter((u) => {
+        if (u.status !== 'available' || u.activeRideId) return false;
+        // Current driver unit is always kept in queue if open
+        if (u.unitNumber === profile.unitNumber) return true;
+        // Other units must have reported an update in the last 10 minutes
+        return now - (u.updatedAt || 0) < 10 * 60 * 1000;
+      })
       .sort((a, b) => {
         const timeA = a.availableSince ?? a.updatedAt;
         const timeB = b.availableSince ?? b.updatedAt;
         if (timeA !== timeB) return timeA - timeB;
         return a.unitNumber - b.unitNumber;
       });
-  }, [state.units]);
+  }, [state.units, profile.unitNumber]);
 
   // Current driver's position in queue (1, 2, 3...)
   const myQueueIndex = useMemo(() => {
@@ -279,7 +287,13 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
         fix.accuracy
       );
 
-      if (!centeredOnceRef.current) {
+      // Always re-center immediately when a true hardware GPS fix arrives
+      if (fix.source === 'gps' && !hasCenteredHardwareGpsRef.current) {
+        hasCenteredHardwareGpsRef.current = true;
+        centeredOnceRef.current = true;
+        setFocusTarget({ lat: fix.lat, lng: fix.lng });
+        setFocusNonce((n) => n + 1);
+      } else if (!centeredOnceRef.current) {
         centeredOnceRef.current = true;
         setFocusTarget({ lat: fix.lat, lng: fix.lng });
         setFocusNonce((n) => n + 1);
@@ -351,6 +365,37 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
     return () => clearInterval(interval);
   }, [topRequest?.id]);
 
+  // Auto-pass countdown for pendingQueueRide if colleague ahead does not respond within 30 seconds
+  const [pendingWaitSecondsLeft, setPendingWaitSecondsLeft] = useState(30);
+
+  useEffect(() => {
+    if (!pendingQueueRide) {
+      setPendingWaitSecondsLeft(30);
+      return;
+    }
+
+    const rideCreated = pendingQueueRide.ride.createdAt;
+    const turnsPassed = pendingQueueRide.ride.rejectedByUnits.length;
+    const turnStartedAt = rideCreated + turnsPassed * 30000;
+    const initialRemaining = Math.max(0, Math.min(30, Math.ceil((turnStartedAt + 30000 - Date.now()) / 1000)));
+
+    setPendingWaitSecondsLeft(initialRemaining > 0 ? initialRemaining : 30);
+
+    const interval = setInterval(() => {
+      setPendingWaitSecondsLeft((prev) => {
+        if (prev <= 1) {
+          clearInterval(interval);
+          // Colleague ahead did not respond in time! Pass to next unit in queue
+          void onRejectRide(pendingQueueRide.ride.id, pendingQueueRide.offeredToUnit);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [pendingQueueRide?.ride.id, pendingQueueRide?.offeredToUnit, onRejectRide]);
+
   const handleStepAdvance = async (nextStatus: RideStatus) => {
     if (!activeRide) return;
     setActionError('');
@@ -395,9 +440,11 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
 
 
   const isAvailable = myUnit?.status === 'available';
-  const mapCenter = myUnit?.location
-    ? { lat: myUnit.location.lat, lng: myUnit.location.lng }
-    : activeRide?.origin || DEFAULT_MAP_CENTER;
+  const mapCenter = driverGeo.position
+    ? { lat: driverGeo.position.lat, lng: driverGeo.position.lng }
+    : myUnit?.location
+      ? { lat: myUnit.location.lat, lng: myUnit.location.lng }
+      : activeRide?.origin || DEFAULT_MAP_CENTER;
 
   // Route shown for driver: when en_route -> from unit GPS to passenger origin; when in_progress -> origin to destination
   const routeOrigin =
@@ -648,16 +695,30 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
 
                 {/* Notice when a trip is being offered to a colleague ahead */}
                 {pendingQueueRide && (
-                  <div className="p-2.5 rounded-xl bg-neutral-900 text-white text-xs flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-1.5 min-w-0 truncate">
-                      <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0 animate-spin" />
-                      <span className="truncate">
-                        Viaje ofrecido a <strong>Unidad {pendingQueueRide.offeredToUnit}</strong>. Si no acepta en 30s, pasará a ti.
+                  <div className="p-3 rounded-xl bg-neutral-900 text-white text-xs space-y-2 shadow-sm border border-neutral-800">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0 animate-spin" />
+                        <span className="font-semibold truncate">
+                          Viaje en cola ofrecido a <strong>Unidad {pendingQueueRide.offeredToUnit}</strong>
+                        </span>
                       </span>
-                    </span>
-                    <span className="font-mono text-[11px] font-bold text-amber-400 shrink-0">
-                      ${pendingQueueRide.ride.estimatedFare} MXN
-                    </span>
+                      <span className="font-mono text-xs font-bold text-emerald-400 shrink-0">
+                        ${pendingQueueRide.ride.estimatedFare} MXN
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-300">
+                      <span>
+                        Pasa a tu turno en <strong className="text-amber-400 font-mono font-bold">{pendingWaitSecondsLeft}s</strong>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void onRejectRide(pendingQueueRide.ride.id, pendingQueueRide.offeredToUnit)}
+                        className="px-2.5 py-1 rounded-lg bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 font-bold border border-amber-500/30 whitespace-nowrap cursor-pointer transition-colors"
+                      >
+                        Pasar a mi turno
+                      </button>
+                    </div>
                   </div>
                 )}
 

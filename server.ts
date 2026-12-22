@@ -656,8 +656,8 @@ async function startServer() {
       // ignore
     }
 
-    // Default Ciudad Juarez center
-    res.json({ lat: 31.6904, lng: -106.4245, accuracy: 3000 });
+    // Default Ciudad Camargo center
+    res.json({ lat: 27.6784, lng: -105.1714, accuracy: 3000 });
   });
 
   // Vite dev middleware or static production serving
