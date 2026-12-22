@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Bell, CheckCircle2, Navigation, AlertTriangle, X, ChevronRight } from 'lucide-react';
+import { Bell, CheckCircle2, Navigation, AlertTriangle, X, ChevronRight, DollarSign } from 'lucide-react';
 import type { AppNotification } from '../lib/notifications';
 
 interface NotificationToastProps {
@@ -23,8 +23,13 @@ export const NotificationToast: React.FC<NotificationToastProps> = ({
 
   if (!notification) return null;
 
-  const Icon =
-    notification.type === 'new_request'
+  const isPayment =
+    notification.title.toLowerCase().includes('pagado') ||
+    notification.title.toLowerCase().includes('pago');
+
+  const Icon = isPayment
+    ? DollarSign
+    : notification.type === 'new_request'
       ? Bell
       : notification.type === 'trip_completed'
         ? CheckCircle2
@@ -45,10 +50,14 @@ export const NotificationToast: React.FC<NotificationToastProps> = ({
       className="fixed top-14 sm:top-16 left-1/2 -translate-x-1/2 z-50 w-[94%] max-w-md animate-bounce-short cursor-pointer"
       onClick={handleCardClick}
     >
-      <div className="relative overflow-hidden rounded-2xl bg-black text-white shadow-2xl border-2 border-[#EB2026] p-4 transition-transform active:scale-[0.99]">
+      <div className={`relative overflow-hidden rounded-2xl bg-black text-white shadow-2xl border-2 p-4 transition-transform active:scale-[0.99] ${
+        isPayment ? 'border-emerald-500' : 'border-[#EB2026]'
+      }`}>
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-3 min-w-0 flex-1">
-            <div className="w-10 h-10 rounded-xl bg-[#EB2026] text-white flex items-center justify-center shrink-0 mt-0.5 shadow-md">
+            <div className={`w-10 h-10 rounded-xl text-white flex items-center justify-center shrink-0 mt-0.5 shadow-md ${
+              isPayment ? 'bg-emerald-600' : 'bg-[#EB2026]'
+            }`}>
               <Icon className="w-5 h-5" />
             </div>
             <div className="min-w-0 flex-1">

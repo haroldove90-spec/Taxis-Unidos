@@ -510,6 +510,12 @@ async function startServer() {
     res.json({ ride });
   });
 
+  // Passenger pays cash for ride and notifies driver
+  app.post('/api/rides/:rideId/pay', (req, res) => {
+    broadcastState();
+    res.json({ success: true });
+  });
+
   // Passenger cancels ride before boarding (searching, en_route, arrived)
   app.post('/api/rides/:rideId/cancel', (req, res) => {
     const ride = state.rides.find((r) => r.id === req.params.rideId);

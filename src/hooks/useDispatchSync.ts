@@ -270,6 +270,7 @@ export function useDispatchSync() {
   stateRef.current = state;
 
   const previousRidesRef = useRef<Map<string, RideStatus>>(new Map());
+  const realtimeChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
 
   const triggerNotification = useCallback(
     (
@@ -453,11 +454,34 @@ export function useDispatchSync() {
           commitState({ ...stateRef.current, rides: nextRides });
         }
       )
+      .on(
+        'broadcast',
+        { event: 'ride_payment_confirmed' },
+        (payload) => {
+          if (!payload.payload) return;
+          const { passengerName, fare, unitNumber } = payload.payload as {
+            passengerName: string;
+            fare: number;
+            unitNumber?: number | null;
+          };
+          triggerNotification(
+            '💵 ¡Viaje Pagado en Efectivo!',
+            `El cliente ${passengerName} confirmó el pago de $${fare} MXN en efectivo${
+              unitNumber ? ` (Unidad ${unitNumber})` : ''
+            }. ¡Cobro completado con éxito!`,
+            'trip_completed',
+            'driver'
+          );
+        }
+      )
       .subscribe((status) => {
         setIsConnected(status === 'SUBSCRIBED');
       });
 
+    realtimeChannelRef.current = channel;
+
     return () => {
+      realtimeChannelRef.current = null;
       void supabase.removeChannel(channel);
     };
   }, [fetchState, commitState, triggerNotification]);
@@ -974,6 +998,51 @@ export function useDispatchSync() {
     [commitState]
   );
 
+  // Confirm ride payment (notifies both passenger and driver across devices)
+  const confirmRidePayment = useCallback(
+    (rideId: string, passengerName: string, fare: number, unitNumber?: number | null) => {
+      // 1. Notify Passenger
+      triggerNotification(
+        '¡Gracias por su preferencia!',
+        `Tu viaje con Grupo Taxis Unidos ha concluido. Has pagado $${fare} MXN en efectivo. ¡Fue un placer atenderte!`,
+        'trip_completed',
+        'passenger'
+      );
+
+      // 2. Notify Driver
+      triggerNotification(
+        '💵 ¡Viaje Pagado en Efectivo!',
+        `El cliente ${passengerName} confirmó el pago de $${fare} MXN en efectivo${
+          unitNumber ? ` (Unidad ${unitNumber})` : ''
+        }. ¡Cobro completado con éxito!`,
+        'trip_completed',
+        'driver'
+      );
+
+      // 3. Broadcast to all other devices in real-time via Supabase channel
+      if (isSupabaseConfigured && realtimeChannelRef.current) {
+        void realtimeChannelRef.current.send({
+          type: 'broadcast',
+          event: 'ride_payment_confirmed',
+          payload: {
+            rideId,
+            passengerName,
+            fare,
+            unitNumber,
+          },
+        });
+      }
+
+      // 4. Server-side API notification
+      void fetch(`/api/rides/${rideId}/pay`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passengerName, fare, unitNumber }),
+      }).catch(() => {});
+    },
+    [triggerNotification]
+  );
+
   return {
     state,
     isConnected,
@@ -994,6 +1063,7 @@ export function useDispatchSync() {
     updateRideStatus,
     cancelRide,
     updateAppSettings,
+    confirmRidePayment,
     pushNotification: triggerNotification,
   };
 }

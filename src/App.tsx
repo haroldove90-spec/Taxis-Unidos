@@ -196,6 +196,7 @@ export default function App() {
           onCreateRide={dispatch.createRide}
           onCancelRide={dispatch.cancelRide}
           onPushNotification={dispatch.pushNotification}
+          onConfirmPayment={dispatch.confirmRidePayment}
           onLogout={handleLogout}
         />
       ) : activeRole === 'driver' && driverProfile ? (

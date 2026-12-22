@@ -834,6 +834,21 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
                   <p className="text-xs text-neutral-300">
                     Cliente: {completedReceipt.passengerName} · {completedReceipt.distanceKm} km
                   </p>
+                  {notifications.some(
+                    (n) =>
+                      n.title.toLowerCase().includes('pagado') &&
+                      n.body.includes(completedReceipt.passengerName)
+                  ) ? (
+                    <div className="flex items-center gap-2 p-2.5 rounded-xl bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span>✓ El pasajero confirmó el pago de ${completedReceipt.estimatedFare} MXN en efectivo</span>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2 p-2 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-400 text-xs">
+                      <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0 animate-pulse" />
+                      <span>Esperando confirmación de pago del pasajero...</span>
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={() => setCompletedReceipt(null)}

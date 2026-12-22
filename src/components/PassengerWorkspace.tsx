@@ -68,6 +68,12 @@ interface PassengerWorkspaceProps {
     type: SoundType,
     role: 'passenger' | 'driver' | 'all'
   ) => void;
+  onConfirmPayment?: (
+    rideId: string,
+    passengerName: string,
+    fare: number,
+    unitNumber?: number | null
+  ) => void;
   onLogout: () => void;
 }
 
@@ -120,6 +126,7 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
   onCreateRide,
   onCancelRide,
   onPushNotification,
+  onConfirmPayment,
   onLogout,
 }) => {
   const [activeTab, setActiveTab] = useState<'ride' | 'history' | 'notifications' | 'whatsapp' | 'profile'>('ride');
@@ -372,12 +379,22 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
     setDestPlace(null);
     setRouteMetrics(null);
 
-    if (onPushNotification) {
+    if (onConfirmPayment) {
+      onConfirmPayment(ride.id, ride.passengerName, ride.estimatedFare, ride.assignedUnitNumber);
+    } else if (onPushNotification) {
       onPushNotification(
         '¡Gracias por su preferencia!',
         `Tu viaje con Grupo Taxis Unidos ha concluido. Has pagado $${ride.estimatedFare} MXN en efectivo. ¡Fue un placer atenderte!`,
         'trip_completed',
         'passenger'
+      );
+      onPushNotification(
+        '💵 ¡Viaje Pagado en Efectivo!',
+        `El cliente ${ride.passengerName} confirmó el pago de $${ride.estimatedFare} MXN en efectivo${
+          ride.assignedUnitNumber ? ` (Unidad ${ride.assignedUnitNumber})` : ''
+        }. ¡Cobro completado con éxito!`,
+        'trip_completed',
+        'driver'
       );
     }
   };
