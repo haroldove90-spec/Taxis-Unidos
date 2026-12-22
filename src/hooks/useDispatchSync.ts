@@ -304,6 +304,10 @@ export function useDispatchSync() {
     []
   );
 
+  const dismissToast = useCallback(() => {
+    setToastNotification(null);
+  }, []);
+
   const commitState = useCallback((next: DispatchState) => {
     stateRef.current = next;
     setState(next);
@@ -976,7 +980,7 @@ export function useDispatchSync() {
     notifications,
     unreadCount,
     toastNotification,
-    dismissToast: () => setToastNotification(null),
+    dismissToast,
     markAllAsRead,
     clearNotifications,
     refresh: fetchState,
