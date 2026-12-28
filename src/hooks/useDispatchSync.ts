@@ -132,6 +132,9 @@ interface SupabaseUnitRow {
   heading: number | null;
   accuracy: number | null;
   active_ride_id: string | null;
+  avatar_url?: string | null;
+  taxi_photo_url?: string | null;
+  plate_photo_url?: string | null;
   updated_at: string;
 }
 
@@ -153,6 +156,9 @@ interface SupabaseRideRow {
   assigned_unit_number: number | null;
   driver_name: string | null;
   driver_phone: string | null;
+  driver_avatar_url?: string | null;
+  taxi_photo_url?: string | null;
+  plate_photo_url?: string | null;
   rejected_by_units: number[] | null;
   created_at: string;
   accepted_at: string | null;
@@ -189,6 +195,9 @@ function mapSupabaseUnit(row: SupabaseUnitRow): TaxiUnit {
     activeRideId: isStale ? null : row.active_ride_id || null,
     availableSince: resolvedStatus === 'available' ? updatedAtMs : null,
     updatedAt: updatedAtMs,
+    avatarUrl: row.avatar_url || null,
+    taxiPhotoUrl: row.taxi_photo_url || null,
+    platePhotoUrl: row.plate_photo_url || null,
   };
 }
 
@@ -215,6 +224,9 @@ function mapSupabaseRide(row: SupabaseRideRow): Ride {
     assignedUnitNumber: row.assigned_unit_number,
     driverName: row.driver_name,
     driverPhone: row.driver_phone || (row.assigned_unit_number ? '5216567926915' : null),
+    driverAvatarUrl: row.driver_avatar_url || null,
+    taxiPhotoUrl: row.taxi_photo_url || null,
+    platePhotoUrl: row.plate_photo_url || null,
     rejectedByUnits: Array.isArray(row.rejected_by_units) ? row.rejected_by_units : [],
     createdAt: new Date(row.created_at).getTime() || Date.now(),
     acceptedAt: row.accepted_at ? new Date(row.accepted_at).getTime() : null,
@@ -486,14 +498,19 @@ export function useDispatchSync() {
     };
   }, [fetchState, commitState, triggerNotification]);
 
-  // Driver registers session (Unidades 1 a 7)
+  // Driver registers session (Unidades 1 a 10)
   const registerDriverSession = useCallback(
     async (
       unitNumber: number,
       driverName: string,
       driverPhone: string,
       status?: UnitStatus,
-      plate?: string
+      plate?: string,
+      photos?: {
+        avatarUrl?: string;
+        taxiPhotoUrl?: string;
+        platePhotoUrl?: string;
+      }
     ) => {
       const now = Date.now();
       const resolvedStatus: UnitStatus = status || 'available';
@@ -507,6 +524,9 @@ export function useDispatchSync() {
           driverName: driverName || u.driverName,
           driverPhone: effectivePhone,
           plate: plate || u.plate,
+          avatarUrl: photos?.avatarUrl !== undefined ? photos.avatarUrl : u.avatarUrl,
+          taxiPhotoUrl: photos?.taxiPhotoUrl !== undefined ? photos.taxiPhotoUrl : u.taxiPhotoUrl,
+          platePhotoUrl: photos?.platePhotoUrl !== undefined ? photos.platePhotoUrl : u.platePhotoUrl,
           status: resolvedStatus,
           availableSince: resolvedStatus === 'available' ? (u.availableSince ?? now) : null,
           updatedAt: now,
@@ -517,14 +537,19 @@ export function useDispatchSync() {
       // 2. Persist to Supabase
       if (isSupabaseConfigured) {
         try {
-          await supabase.from('units').upsert({
+          const unitPayload: Record<string, unknown> = {
             unit_number: unitNumber,
             driver_name: driverName,
             driver_phone: effectivePhone,
             status: resolvedStatus,
             plate: plate || (unitNumber === 7 ? 'TU-707' : `TU-${unitNumber}0${unitNumber}`),
             updated_at: new Date().toISOString(),
-          });
+          };
+          if (photos?.avatarUrl) unitPayload.avatar_url = photos.avatarUrl;
+          if (photos?.taxiPhotoUrl) unitPayload.taxi_photo_url = photos.taxiPhotoUrl;
+          if (photos?.platePhotoUrl) unitPayload.plate_photo_url = photos.platePhotoUrl;
+
+          await supabase.from('units').upsert(unitPayload);
         } catch (err) {
           console.warn('Could not upsert unit to Supabase:', err);
         }
@@ -533,13 +558,20 @@ export function useDispatchSync() {
     [commitState]
   );
 
-  // Driver updates profile (Name, WhatsApp Phone, Plate)
+  // Driver updates profile (Name, WhatsApp Phone, Plate, Photos & Documents)
   const updateDriverProfile = useCallback(
     async (
       unitNumber: number,
       driverName: string,
       driverPhone: string,
-      plate?: string
+      plate?: string,
+      photos?: {
+        avatarUrl?: string;
+        taxiPhotoUrl?: string;
+        platePhotoUrl?: string;
+        inePhotoUrl?: string;
+        licensePhotoUrl?: string;
+      }
     ) => {
       const now = Date.now();
       const nextUnits = stateRef.current.units.map((u) => {
@@ -549,6 +581,9 @@ export function useDispatchSync() {
           driverName,
           driverPhone,
           plate: plate || u.plate,
+          avatarUrl: photos?.avatarUrl !== undefined ? photos.avatarUrl : u.avatarUrl,
+          taxiPhotoUrl: photos?.taxiPhotoUrl !== undefined ? photos.taxiPhotoUrl : u.taxiPhotoUrl,
+          platePhotoUrl: photos?.platePhotoUrl !== undefined ? photos.platePhotoUrl : u.platePhotoUrl,
           updatedAt: now,
         };
       });
@@ -556,20 +591,31 @@ export function useDispatchSync() {
 
       if (isSupabaseConfigured) {
         try {
-          const updates: Record<string, unknown> = {
+          const unitUpdates: Record<string, unknown> = {
             driver_name: driverName,
             driver_phone: driverPhone,
             updated_at: new Date().toISOString(),
           };
-          if (plate) updates.plate = plate;
+          if (plate) unitUpdates.plate = plate;
+          if (photos?.avatarUrl !== undefined) unitUpdates.avatar_url = photos.avatarUrl;
+          if (photos?.taxiPhotoUrl !== undefined) unitUpdates.taxi_photo_url = photos.taxiPhotoUrl;
+          if (photos?.platePhotoUrl !== undefined) unitUpdates.plate_photo_url = photos.platePhotoUrl;
+
+          const accountUpdates: Record<string, unknown> = {
+            full_name: driverName,
+            whatsapp_phone: driverPhone,
+            updated_at: new Date().toISOString(),
+          };
+          if (plate) accountUpdates.plate = plate;
+          if (photos?.avatarUrl !== undefined) accountUpdates.avatar_url = photos.avatarUrl;
+          if (photos?.taxiPhotoUrl !== undefined) accountUpdates.taxi_photo_url = photos.taxiPhotoUrl;
+          if (photos?.platePhotoUrl !== undefined) accountUpdates.plate_photo_url = photos.platePhotoUrl;
+          if (photos?.inePhotoUrl !== undefined) accountUpdates.ine_photo_url = photos.inePhotoUrl;
+          if (photos?.licensePhotoUrl !== undefined) accountUpdates.license_photo_url = photos.licensePhotoUrl;
+
           await Promise.all([
-            supabase.from('units').update(updates).eq('unit_number', unitNumber),
-            supabase.from('driver_accounts').update({
-              full_name: driverName,
-              whatsapp_phone: driverPhone,
-              ...(plate ? { plate } : {}),
-              updated_at: new Date().toISOString(),
-            }).eq('unit_number', unitNumber),
+            supabase.from('units').update(unitUpdates).eq('unit_number', unitNumber),
+            supabase.from('driver_accounts').update(accountUpdates).eq('unit_number', unitNumber),
           ]);
         } catch (err) {
           console.warn('Could not update driver profile in Supabase:', err);
@@ -731,6 +777,11 @@ export function useDispatchSync() {
     async (rideId: string, unitNumber: number, driverName: string, driverPhone: string) => {
       const now = Date.now();
       const effectivePhone = driverPhone?.trim() || '5216567926915';
+      const matchingUnit = stateRef.current.units.find((u) => u.unitNumber === unitNumber);
+      const driverAvatarUrl = matchingUnit?.avatarUrl || null;
+      const taxiPhotoUrl = matchingUnit?.taxiPhotoUrl || null;
+      const platePhotoUrl = matchingUnit?.platePhotoUrl || null;
+
       let accepted: Ride | null = null;
 
       const nextRides = stateRef.current.rides.map((r) => {
@@ -741,6 +792,9 @@ export function useDispatchSync() {
           assignedUnitNumber: unitNumber,
           driverName,
           driverPhone: effectivePhone,
+          driverAvatarUrl,
+          taxiPhotoUrl,
+          platePhotoUrl,
           acceptedAt: now,
         };
         return accepted;
@@ -770,6 +824,9 @@ export function useDispatchSync() {
               assigned_unit_number: unitNumber,
               driver_name: driverName,
               driver_phone: effectivePhone,
+              driver_avatar_url: driverAvatarUrl || '',
+              taxi_photo_url: taxiPhotoUrl || '',
+              plate_photo_url: platePhotoUrl || '',
               accepted_at: new Date().toISOString(),
             }).eq('id', rideId),
             supabase.from('units').update({

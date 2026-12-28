@@ -35,6 +35,9 @@ export interface TaxiUnit {
   activeRideId: string | null;
   availableSince: number | null;
   updatedAt: number;
+  avatarUrl?: string | null;
+  taxiPhotoUrl?: string | null;
+  platePhotoUrl?: string | null;
 }
 
 export interface Ride {
@@ -51,6 +54,9 @@ export interface Ride {
   assignedUnitNumber: number | null;
   driverName: string | null;
   driverPhone: string | null;
+  driverAvatarUrl?: string | null;
+  taxiPhotoUrl?: string | null;
+  platePhotoUrl?: string | null;
   rejectedByUnits: number[];
   createdAt: number;
   acceptedAt: number | null;
@@ -78,6 +84,12 @@ export interface DriverProfile {
   name: string;
   phone: string;
   plate?: string;
+  avatarUrl?: string;
+  taxiPhotoUrl?: string;
+  platePhotoUrl?: string;
+  inePhotoUrl?: string;
+  licensePhotoUrl?: string;
+  status?: string;
 }
 
 export const BRAND_LOGO_URL = 'https://appdesignproyectos.com/taxilogo.png';

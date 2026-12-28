@@ -1,29 +1,38 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Calculator,
+  Car,
   CheckCircle2,
   Clock,
   DollarSign,
   ExternalLink,
+  Eye,
+  FileText,
+  Lock,
   MessageCircle,
   Moon,
   RefreshCw,
   Save,
   ShieldCheck,
   Sun,
+  Users,
+  X,
   Zap,
 } from 'lucide-react';
-import type { AppFareSettings } from '../types';
+import type { AppFareSettings, TaxiUnit } from '../types';
 import { calculateDynamicFare, DEFAULT_FARE_SETTINGS, isNightTime } from '../types';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
 interface AdminFareSettingsViewProps {
   settings: AppFareSettings;
+  units?: TaxiUnit[];
   onSave: (patch: Partial<AppFareSettings>) => Promise<void>;
 }
 
 export const AdminFareSettingsView: React.FC<AdminFareSettingsViewProps> = ({
   settings,
+  units = [],
   onSave,
 }) => {
   // Form state initialized from current settings
@@ -59,6 +68,48 @@ export const AdminFareSettingsView: React.FC<AdminFareSettingsViewProps> = ({
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+
+  // Audit list of driver accounts with photos and confidential documents
+  const [driverAccounts, setDriverAccounts] = useState<Array<{
+    username: string;
+    unit_number: number;
+    full_name: string;
+    whatsapp_phone: string;
+    plate: string;
+    avatar_url?: string;
+    taxi_photo_url?: string;
+    plate_photo_url?: string;
+    ine_photo_url?: string;
+    license_photo_url?: string;
+    status?: string;
+  }>>([]);
+  const [loadingAccounts, setLoadingAccounts] = useState(false);
+  const [docPreview, setDocPreview] = useState<{ url: string; title: string; driver: string } | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    const fetchAccounts = async () => {
+      if (!isSupabaseConfigured) return;
+      setLoadingAccounts(true);
+      try {
+        const { data, error } = await supabase
+          .from('driver_accounts')
+          .select('*')
+          .order('unit_number', { ascending: true });
+        if (!error && data && mounted) {
+          setDriverAccounts(data);
+        }
+      } catch {
+        // ignore
+      } finally {
+        if (mounted) setLoadingAccounts(false);
+      }
+    };
+    fetchAccounts();
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   // Check if right now is night time according to currently edited values
   const now = new Date();
@@ -573,6 +624,127 @@ export const AdminFareSettingsView: React.FC<AdminFareSettingsViewProps> = ({
           </div>
         </section>
 
+        {/* 6. Auditoría y Expedientes de Choferes (Solo Administración Haroldo90) */}
+        <section className="rounded-2xl bg-white border border-neutral-200 p-5 sm:p-6 shadow-xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-black text-white flex items-center justify-center">
+                <Users className="w-5 h-5 text-[#EB2026]" />
+              </div>
+              <div>
+                <h2 className="text-base sm:text-lg font-bold text-black">
+                  Expedientes y Documentación de Choferes
+                </h2>
+                <p className="text-xs text-neutral-500">
+                  Panel de auditoría exclusiva para Haroldo90. Consulta identificaciones (INE), licencias, taxis y placas.
+                </p>
+              </div>
+            </div>
+
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-900 text-xs font-bold shrink-0">
+              <Lock className="w-3.5 h-3.5" />
+              Documentos Confidenciales
+            </span>
+          </div>
+
+          {loadingAccounts ? (
+            <p className="text-xs text-neutral-500 py-3">Cargando expedientes de choferes...</p>
+          ) : driverAccounts.length === 0 ? (
+            <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200 text-neutral-600 text-xs">
+              Los nuevos choferes que se registren en la app aparecerán aquí con sus fotografías de perfil, taxi, placas, INE y licencia para tu revisión.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {driverAccounts.map((account) => (
+                <div
+                  key={account.username}
+                  className="rounded-xl border border-neutral-200 bg-[#FBFBFC] p-4 flex flex-col md:flex-row md:items-center justify-between gap-4"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    {account.avatar_url ? (
+                      <div className="relative w-12 h-12 rounded-xl overflow-hidden border border-neutral-300 bg-neutral-200 shrink-0">
+                        <img src={account.avatar_url} alt={account.full_name} className="w-full h-full object-cover" />
+                        <span className="absolute bottom-0 right-0 bg-[#EB2026] text-white text-[8px] font-mono font-bold px-1 rounded-tl-sm">
+                          U{account.unit_number}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="w-12 h-12 rounded-xl bg-[#EB2026] text-white flex flex-col items-center justify-center font-mono font-bold shrink-0">
+                        <span className="text-[9px] leading-none">UNIDAD</span>
+                        <span className="text-base leading-tight">{account.unit_number}</span>
+                      </div>
+                    )}
+
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-black truncate">
+                        {account.full_name || `Chofer Unidad ${account.unit_number}`}
+                      </p>
+                      <p className="text-xs text-neutral-500 font-mono">
+                        Usuario: <span className="text-black font-semibold">{account.username}</span> · Placa:{' '}
+                        <span className="text-black font-semibold">{account.plate || `TU-${account.unit_number}`}</span>
+                      </p>
+                      <p className="text-xs text-neutral-600 font-mono mt-0.5">
+                        WhatsApp: <span className="font-bold text-black">{account.whatsapp_phone}</span>
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Acciones para ver documentos */}
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {account.taxi_photo_url && (
+                      <button
+                        type="button"
+                        onClick={() => setDocPreview({ url: account.taxi_photo_url!, title: 'Fotografía del Taxi', driver: account.full_name })}
+                        className="px-2.5 py-1.5 rounded-lg border border-neutral-300 bg-white hover:bg-neutral-50 text-xs font-semibold text-neutral-800 flex items-center gap-1 cursor-pointer shadow-2xs"
+                      >
+                        <Car className="w-3.5 h-3.5 text-neutral-500" />
+                        <span>Ver Taxi</span>
+                      </button>
+                    )}
+
+                    {account.plate_photo_url && (
+                      <button
+                        type="button"
+                        onClick={() => setDocPreview({ url: account.plate_photo_url!, title: 'Fotografía de Placas', driver: account.full_name })}
+                        className="px-2.5 py-1.5 rounded-lg border border-neutral-300 bg-white hover:bg-neutral-50 text-xs font-semibold text-neutral-800 flex items-center gap-1 cursor-pointer shadow-2xs"
+                      >
+                        <Eye className="w-3.5 h-3.5 text-neutral-500" />
+                        <span>Ver Placas</span>
+                      </button>
+                    )}
+
+                    {account.ine_photo_url ? (
+                      <button
+                        type="button"
+                        onClick={() => setDocPreview({ url: account.ine_photo_url!, title: 'Identificación Oficial (INE)', driver: account.full_name })}
+                        className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-xs font-bold text-amber-900 flex items-center gap-1 cursor-pointer shadow-2xs"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-amber-700" />
+                        <span>Ver INE</span>
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-neutral-400 px-2">Sin INE</span>
+                    )}
+
+                    {account.license_photo_url ? (
+                      <button
+                        type="button"
+                        onClick={() => setDocPreview({ url: account.license_photo_url!, title: 'Licencia de Conducir', driver: account.full_name })}
+                        className="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 text-xs font-bold text-indigo-900 flex items-center gap-1 cursor-pointer shadow-2xs"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-indigo-700" />
+                        <span>Ver Licencia</span>
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-neutral-400 px-2">Sin Licencia</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
         {/* Feedback banners */}
         {saveSuccess && (
           <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-900 flex items-center gap-3">
@@ -617,6 +789,60 @@ export const AdminFareSettingsView: React.FC<AdminFareSettingsViewProps> = ({
           </button>
         </div>
       </form>
+
+      {/* Lightbox para Inspeccionar Documentos Oficiales de Choferes */}
+      {docPreview && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-xs p-4 animate-fade-in"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setDocPreview(null)}
+        >
+          <div
+            className="relative max-w-xl w-full bg-neutral-900 rounded-3xl overflow-hidden border border-neutral-700 shadow-2xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between text-white border-b border-neutral-800 pb-3">
+              <div>
+                <span className="text-[10px] font-mono font-bold text-amber-400 uppercase tracking-widest block">
+                  Documento Confidencial · Chofer: {docPreview.driver}
+                </span>
+                <h3 className="text-base font-bold text-white flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-[#EB2026]" />
+                  <span>{docPreview.title}</span>
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDocPreview(null)}
+                className="p-1.5 rounded-full hover:bg-neutral-800 text-neutral-400 hover:text-white cursor-pointer"
+                aria-label="Cerrar"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="rounded-2xl overflow-hidden bg-black max-h-[70vh] flex items-center justify-center">
+              <img
+                src={docPreview.url}
+                alt={docPreview.title}
+                className="max-h-[70vh] w-auto max-w-full object-contain"
+              />
+            </div>
+
+            <div className="flex items-center justify-between text-xs text-neutral-400 pt-1">
+              <span>Expediente oficial archivado para Grupo Taxis Unidos</span>
+              <button
+                type="button"
+                onClick={() => setDocPreview(null)}
+                className="px-4 py-1.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-white font-semibold cursor-pointer"
+              >
+                Cerrar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

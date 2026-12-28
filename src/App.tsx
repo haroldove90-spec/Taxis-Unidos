@@ -103,7 +103,12 @@ export default function App() {
       profile.name,
       profile.phone,
       'available',
-      profile.plate
+      profile.plate,
+      {
+        avatarUrl: profile.avatarUrl,
+        taxiPhotoUrl: profile.taxiPhotoUrl,
+        platePhotoUrl: profile.platePhotoUrl,
+      }
     );
     localStorage.setItem(DRIVER_STORAGE_KEY, JSON.stringify(profile));
     localStorage.setItem(`taxis_unidos_driver_profile_${profile.unitNumber}`, JSON.stringify(profile));
@@ -117,7 +122,14 @@ export default function App() {
       profile.unitNumber,
       profile.name,
       profile.phone,
-      profile.plate
+      profile.plate,
+      {
+        avatarUrl: profile.avatarUrl,
+        taxiPhotoUrl: profile.taxiPhotoUrl,
+        platePhotoUrl: profile.platePhotoUrl,
+        inePhotoUrl: profile.inePhotoUrl,
+        licensePhotoUrl: profile.licensePhotoUrl,
+      }
     );
     localStorage.setItem(DRIVER_STORAGE_KEY, JSON.stringify(profile));
     localStorage.setItem(`taxis_unidos_driver_profile_${profile.unitNumber}`, JSON.stringify(profile));

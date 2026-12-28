@@ -1,6 +1,6 @@
 -- ==============================================================================
 -- SCHEMA SQL ACTUALIZADO PARA GRUPO TAXIS UNIDOS (SUPABASE)
--- Copia y pega todo este script en el "SQL Editor" de tu panel de Supabase y pulsa "Run"
+-- Copia y pega este script en el "SQL Editor" de tu panel de Supabase y pulsa "Run"
 -- ==============================================================================
 
 -- 1. Tabla de Unidades de Taxi (Unidades 1 a 6 + Unidad 7 Especial Haroldo90)
@@ -15,12 +15,21 @@ create table if not exists public.units (
   heading double precision,
   accuracy double precision,
   active_ride_id text,
+  avatar_url text default '',
+  taxi_photo_url text default '',
+  plate_photo_url text default '',
   updated_at timestamptz not null default now()
 );
 
 -- Asegurar restricción de unidad 1 a 10 (por si la tabla ya existía con 1 a 6)
 alter table public.units drop constraint if exists units_unit_number_check;
 alter table public.units add constraint units_unit_number_check check (unit_number between 1 and 10);
+
+-- Si la tabla ya existía, añadir las columnas de fotos sin borrar datos
+alter table public.units 
+  add column if not exists avatar_url text default '',
+  add column if not exists taxi_photo_url text default '',
+  add column if not exists plate_photo_url text default '';
 
 -- 2. Tabla de Credenciales y Cuentas de Choferes
 create table if not exists public.driver_accounts (
@@ -30,9 +39,24 @@ create table if not exists public.driver_accounts (
   full_name text not null default '',
   whatsapp_phone text not null default '',
   plate text not null default '',
+  avatar_url text default '',
+  taxi_photo_url text default '',
+  plate_photo_url text default '',
+  ine_photo_url text default '',
+  license_photo_url text default '',
+  status text default 'approved',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- Si la tabla ya existía, añadir las columnas de fotos y documentos sin borrar datos
+alter table public.driver_accounts 
+  add column if not exists avatar_url text default '',
+  add column if not exists taxi_photo_url text default '',
+  add column if not exists plate_photo_url text default '',
+  add column if not exists ine_photo_url text default '',
+  add column if not exists license_photo_url text default '',
+  add column if not exists status text default 'approved';
 
 -- 3. Tabla de Viajes (Solicitudes y estados de viaje)
 create table if not exists public.rides (
@@ -53,6 +77,9 @@ create table if not exists public.rides (
   assigned_unit_number integer references public.units(unit_number) on delete set null,
   driver_name text,
   driver_phone text,
+  driver_avatar_url text default '',
+  taxi_photo_url text default '',
+  plate_photo_url text default '',
   rejected_by_units jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now(),
   accepted_at timestamptz,
@@ -61,6 +88,12 @@ create table if not exists public.rides (
   completed_at timestamptz,
   cancelled_at timestamptz
 );
+
+-- Si la tabla de viajes ya existía, añadir las columnas de fotos visibles para el pasajero
+alter table public.rides 
+  add column if not exists driver_avatar_url text default '',
+  add column if not exists taxi_photo_url text default '',
+  add column if not exists plate_photo_url text default '';
 
 -- 4. Tabla de Configuración de Tarifas y WhatsApp Central (Ajustes Admin)
 create table if not exists public.app_settings (

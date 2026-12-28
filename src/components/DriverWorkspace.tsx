@@ -27,6 +27,7 @@ import { DEFAULT_MAP_CENTER, TaxiLiveMap } from './TaxiLiveMap';
 import { NotificationsView } from './NotificationsView';
 import { NotificationToast } from './NotificationToast';
 import { AdminFareSettingsView } from './AdminFareSettingsView';
+import { PhotoUploadField } from './PhotoUploadField';
 import { useGeolocation, type GeolocationFix } from '../hooks/useGeolocation';
 import type { AppNotification } from '../lib/notifications';
 import {
@@ -146,6 +147,11 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
   const [editDriverName, setEditDriverName] = useState(profile.name);
   const [editDriverPhone, setEditDriverPhone] = useState(profile.phone);
   const [editDriverPlate, setEditDriverPlate] = useState(profile.plate || '');
+  const [editAvatarUrl, setEditAvatarUrl] = useState(profile.avatarUrl || '');
+  const [editTaxiPhotoUrl, setEditTaxiPhotoUrl] = useState(profile.taxiPhotoUrl || '');
+  const [editPlatePhotoUrl, setEditPlatePhotoUrl] = useState(profile.platePhotoUrl || '');
+  const [editInePhotoUrl, setEditInePhotoUrl] = useState(profile.inePhotoUrl || '');
+  const [editLicensePhotoUrl, setEditLicensePhotoUrl] = useState(profile.licensePhotoUrl || '');
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileSaved, setProfileSaved] = useState(false);
 
@@ -1374,10 +1380,23 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
           {/* Driver Badge Summary Card */}
           <div className="rounded-2xl bg-black text-white p-5 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-12 h-12 rounded-xl bg-[#EB2026] text-white flex flex-col items-center justify-center font-mono font-bold shrink-0">
-                <span className="text-[10px] leading-none">UNIDAD</span>
-                <span className="text-lg leading-tight">{profile.unitNumber}</span>
-              </div>
+              {editAvatarUrl ? (
+                <div className="relative w-14 h-14 rounded-2xl overflow-hidden border-2 border-[#EB2026] bg-neutral-800 shrink-0 shadow-md">
+                  <img
+                    src={editAvatarUrl}
+                    alt={editDriverName || 'Chofer'}
+                    className="w-full h-full object-cover"
+                  />
+                  <span className="absolute bottom-0 right-0 bg-[#EB2026] text-white text-[9px] font-mono font-bold px-1 rounded-tl-md">
+                    U{profile.unitNumber}
+                  </span>
+                </div>
+              ) : (
+                <div className="w-12 h-12 rounded-xl bg-[#EB2026] text-white flex flex-col items-center justify-center font-mono font-bold shrink-0">
+                  <span className="text-[10px] leading-none">UNIDAD</span>
+                  <span className="text-lg leading-tight">{profile.unitNumber}</span>
+                </div>
+              )}
               <div className="min-w-0 truncate">
                 <span className="text-xs text-neutral-400 block font-mono">Usuario: {profile.username}</span>
                 <p className="text-base font-bold text-white truncate">
@@ -1409,6 +1428,11 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
                   name: editDriverName.trim(),
                   phone: editDriverPhone.trim(),
                   plate: editDriverPlate.trim(),
+                  avatarUrl: editAvatarUrl,
+                  taxiPhotoUrl: editTaxiPhotoUrl,
+                  platePhotoUrl: editPlatePhotoUrl,
+                  inePhotoUrl: editInePhotoUrl,
+                  licensePhotoUrl: editLicensePhotoUrl,
                 });
                 setProfileSaved(true);
                 window.setTimeout(() => setProfileSaved(false), 3500);
@@ -1470,9 +1494,71 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
               />
             </div>
 
+            {/* Sección de 5 Fotografías y Documentos */}
+            <div className="border-t border-neutral-200 pt-4 space-y-3.5">
+              <div>
+                <span className="block text-sm font-extrabold text-black uppercase tracking-wider">
+                  Fotografías y Documentos del Chofer
+                </span>
+                <p className="text-xs text-neutral-500">
+                  El cliente podrá ver tu foto, tu taxi y tu placa. Tus documentos oficiales son privados.
+                </p>
+              </div>
+
+              {/* 1. Foto de Perfil */}
+              <PhotoUploadField
+                id="edit-photo-avatar"
+                label="1. Foto de Perfil (Rostro)"
+                description="Foto visible al pasajero para que te reconozca."
+                isConfidential={false}
+                value={editAvatarUrl}
+                onChange={setEditAvatarUrl}
+              />
+
+              {/* 2. Foto del Taxi */}
+              <PhotoUploadField
+                id="edit-photo-taxi"
+                label="2. Foto del Taxi (Vehículo exterior)"
+                description="Foto visible al pasajero para identificar el automóvil en la calle."
+                isConfidential={false}
+                value={editTaxiPhotoUrl}
+                onChange={setEditTaxiPhotoUrl}
+              />
+
+              {/* 3. Foto de las Placas */}
+              <PhotoUploadField
+                id="edit-photo-plate"
+                label="3. Foto de las Placas"
+                description="Foto visible al pasajero para verificar la placa antes de abordar."
+                isConfidential={false}
+                value={editPlatePhotoUrl}
+                onChange={setEditPlatePhotoUrl}
+              />
+
+              {/* 4. INE / Pasaporte */}
+              <PhotoUploadField
+                id="edit-photo-ine"
+                label="4. Identificación Oficial (INE / Pasaporte)"
+                description="Documento privado. Únicamente para control y validación de la empresa."
+                isConfidential={true}
+                value={editInePhotoUrl}
+                onChange={setEditInePhotoUrl}
+              />
+
+              {/* 5. Licencia de Conducir */}
+              <PhotoUploadField
+                id="edit-photo-license"
+                label="5. Licencia de Conducir Vigente"
+                description="Documento privado. Únicamente para control y validación de la empresa."
+                isConfidential={true}
+                value={editLicensePhotoUrl}
+                onChange={setEditLicensePhotoUrl}
+              />
+            </div>
+
             {profileSaved && (
               <p className="text-sm font-semibold text-green-700 bg-green-50 p-3 rounded-xl border border-green-200">
-                ✓ Perfil de chofer guardado correctamente. Tu número de WhatsApp está sincronizado con la base y visible para los clientes.
+                ✓ Perfil de chofer y fotos guardadas correctamente. Tu número de WhatsApp y fotos públicas están sincronizados.
               </p>
             )}
 
@@ -1496,6 +1582,7 @@ export const DriverWorkspace: React.FC<DriverWorkspaceProps> = ({
       {activeTab === 'admin_settings' && isAdmin && (
         <AdminFareSettingsView
           settings={state.settings}
+          units={state.units}
           onSave={async (patch) => {
             if (onUpdateAppSettings) {
               await onUpdateAppSettings(patch);

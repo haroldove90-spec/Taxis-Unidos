@@ -26,6 +26,11 @@ export async function verifyDriverCredentials(
   defaultName?: string;
   plate?: string;
   phone?: string;
+  avatarUrl?: string;
+  taxiPhotoUrl?: string;
+  platePhotoUrl?: string;
+  inePhotoUrl?: string;
+  licensePhotoUrl?: string;
   error?: string;
 }> {
   const cleanUser = usernameInput.trim().toLowerCase();
@@ -40,7 +45,7 @@ export async function verifyDriverCredentials(
 
   const localAccount = DRIVER_ACCOUNTS[cleanUser];
 
-  // 1. Supabase driver_accounts check (has live phone and custom full name)
+  // 1. Supabase driver_accounts check (has live phone, photos and custom full name)
   if (isSupabaseConfigured) {
     try {
       const { data, error } = await supabase
@@ -57,6 +62,11 @@ export async function verifyDriverCredentials(
             defaultName: data.full_name || `Chofer Unidad ${data.unit_number}`,
             plate: data.plate || `TU-${data.unit_number}0${data.unit_number}`,
             phone: data.whatsapp_phone?.trim() || localAccount?.phone || '5216567926915',
+            avatarUrl: data.avatar_url || undefined,
+            taxiPhotoUrl: data.taxi_photo_url || undefined,
+            platePhotoUrl: data.plate_photo_url || undefined,
+            inePhotoUrl: data.ine_photo_url || undefined,
+            licensePhotoUrl: data.license_photo_url || undefined,
           };
         } else {
           return { success: false, error: 'Contraseña incorrecta. Verifica tu clave.' };
@@ -84,6 +94,116 @@ export async function verifyDriverCredentials(
 
   return {
     success: false,
-    error: 'Usuario no reconocido. Utiliza: taxi-1 a taxi-6 o haroldo90.',
+    error: 'Usuario no reconocido. Utiliza tu usuario registrado o regístrate como nuevo chofer.',
   };
+}
+
+export interface RegisterDriverPayload {
+  username: string;
+  password: string;
+  unitNumber: number;
+  fullName: string;
+  phone: string;
+  plate: string;
+  avatarUrl?: string;
+  taxiPhotoUrl?: string;
+  platePhotoUrl?: string;
+  inePhotoUrl?: string;
+  licensePhotoUrl?: string;
+}
+
+export async function registerDriverAccount(
+  payload: RegisterDriverPayload
+): Promise<{ success: boolean; error?: string }> {
+  const username = payload.username.trim().toLowerCase();
+  const password = payload.password.trim();
+  const fullName = payload.fullName.trim();
+  const phone = payload.phone.trim();
+  const plate = payload.plate.trim().toUpperCase();
+  const unitNumber = Number(payload.unitNumber);
+
+  if (!username || username.length < 3) {
+    return { success: false, error: 'El nombre de usuario debe tener al menos 3 caracteres.' };
+  }
+  if (!password || password.length < 4) {
+    return { success: false, error: 'La contraseña debe tener al menos 4 caracteres.' };
+  }
+  if (!fullName) {
+    return { success: false, error: 'Por favor ingresa tu nombre completo.' };
+  }
+  if (!phone) {
+    return { success: false, error: 'Por favor ingresa tu teléfono celular / WhatsApp.' };
+  }
+  if (!unitNumber || unitNumber < 1 || unitNumber > 25) {
+    return { success: false, error: 'El número de unidad debe ser entre 1 y 25.' };
+  }
+  if (!plate) {
+    return { success: false, error: 'Por favor ingresa las placas oficiales de tu taxi.' };
+  }
+
+  if (isSupabaseConfigured) {
+    try {
+      // Verificar si el usuario ya existe
+      const { data: existingUser } = await supabase
+        .from('driver_accounts')
+        .select('username')
+        .eq('username', username)
+        .maybeSingle();
+
+      if (existingUser) {
+        return { success: false, error: `El usuario "${username}" ya está registrado. Elige otro.` };
+      }
+
+      // Upsert en units
+      await supabase.from('units').upsert({
+        unit_number: unitNumber,
+        driver_name: fullName,
+        driver_phone: phone,
+        plate: plate,
+        status: 'offline',
+        avatar_url: payload.avatarUrl || '',
+        taxi_photo_url: payload.taxiPhotoUrl || '',
+        plate_photo_url: payload.platePhotoUrl || '',
+        updated_at: new Date().toISOString(),
+      });
+
+      // Insert en driver_accounts
+      const { error: insertError } = await supabase.from('driver_accounts').insert({
+        username,
+        password,
+        unit_number: unitNumber,
+        full_name: fullName,
+        whatsapp_phone: phone,
+        plate: plate,
+        avatar_url: payload.avatarUrl || '',
+        taxi_photo_url: payload.taxiPhotoUrl || '',
+        plate_photo_url: payload.platePhotoUrl || '',
+        ine_photo_url: payload.inePhotoUrl || '',
+        license_photo_url: payload.licensePhotoUrl || '',
+        status: 'approved',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      });
+
+      if (insertError) {
+        return { success: false, error: insertError.message || 'Error al guardar cuenta en Supabase.' };
+      }
+    } catch (err) {
+      return {
+        success: false,
+        error: err instanceof Error ? err.message : 'Error al conectar con la base de datos.',
+      };
+    }
+  }
+
+  // Guardar copia local de respaldo
+  DRIVER_ACCOUNTS[username] = {
+    password,
+    unitNumber,
+    defaultName: fullName,
+    plate,
+    phone,
+  };
+
+  return { success: true };
 }

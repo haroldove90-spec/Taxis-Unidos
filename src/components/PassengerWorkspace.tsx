@@ -5,6 +5,7 @@ import {
   Car,
   CheckCircle2,
   Clock,
+  Eye,
   History,
   Loader2,
   MapPin,
@@ -12,7 +13,9 @@ import {
   Moon,
   Navigation,
   Phone,
+  ShieldCheck,
   User,
+  X,
   XCircle,
   Zap,
 } from 'lucide-react';
@@ -149,6 +152,7 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [dismissedCompletedRideId, setDismissedCompletedRideId] = useState<string | null>(null);
+  const [selectedPhotoPreview, setSelectedPhotoPreview] = useState<{ url: string; title: string } | null>(null);
 
   // Profile editor state
   const [editName, setEditName] = useState(profile.name);
@@ -775,40 +779,112 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
                   {/* Assigned Unit & Driver Card */}
                   {activeRide.assignedUnitNumber ? (
                     <div className="rounded-2xl border border-neutral-200 bg-[#F7F7F8] p-4 space-y-3">
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-12 h-12 rounded-xl bg-[#EB2026] text-white flex flex-col items-center justify-center shrink-0 font-mono font-bold tabular-nums">
-                            <span className="text-[10px] leading-none font-sans">UNIDAD</span>
-                            <span className="text-lg leading-tight">
-                              {activeRide.assignedUnitNumber}
-                            </span>
-                          </div>
-                          <div className="min-w-0">
-                            <p className="text-base font-bold text-black truncate">
-                              {activeRide.driverName || 'Chofer asignado'}
-                            </p>
-                            <p className="text-xs text-neutral-600">
-                              Unidad {activeRide.assignedUnitNumber} de 6 · Placa{' '}
-                              <span className="font-mono font-semibold text-black">
-                                {assignedUnit?.plate || `TU-${activeRide.assignedUnitNumber}0${activeRide.assignedUnitNumber}`}
-                              </span>
-                            </p>
-                            <p className="text-xs font-semibold text-neutral-800 flex items-center gap-1.5 mt-1">
-                              <Phone className="w-3.5 h-3.5 text-[#EB2026] shrink-0" />
-                              <span>Tel / WhatsApp:</span>
-                              <span className="font-mono font-bold text-black">
-                                {formatDisplayPhone(activeRide.driverPhone || assignedUnit?.driverPhone || state.settings?.dispatchWhatsApp || '5216567926915')}
-                              </span>
-                            </p>
-                          </div>
-                        </div>
-                        <div className="text-right shrink-0">
-                          <span className="font-mono text-xl font-bold text-black tabular-nums">
-                            ${activeRide.estimatedFare}
-                          </span>
-                          <span className="block text-[11px] text-neutral-500">Efectivo</span>
-                        </div>
-                      </div>
+                      {(() => {
+                        const driverAvatar = activeRide.driverAvatarUrl || assignedUnit?.avatarUrl || null;
+                        const taxiPhoto = activeRide.taxiPhotoUrl || assignedUnit?.taxiPhotoUrl || null;
+                        const platePhoto = activeRide.platePhotoUrl || assignedUnit?.platePhotoUrl || null;
+
+                        return (
+                          <>
+                            <div className="flex items-center justify-between gap-3">
+                              <div className="flex items-center gap-3 min-w-0">
+                                {driverAvatar ? (
+                                  <div className="relative w-13 h-13 rounded-2xl overflow-hidden border-2 border-[#EB2026] bg-neutral-900 shrink-0 shadow-md">
+                                    <img
+                                      src={driverAvatar}
+                                      alt={activeRide.driverName || 'Chofer'}
+                                      className="w-full h-full object-cover"
+                                    />
+                                    <span className="absolute bottom-0 right-0 bg-[#EB2026] text-white text-[9px] font-mono font-bold px-1 rounded-tl-md">
+                                      U{activeRide.assignedUnitNumber}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <div className="w-12 h-12 rounded-xl bg-[#EB2026] text-white flex flex-col items-center justify-center shrink-0 font-mono font-bold tabular-nums">
+                                    <span className="text-[10px] leading-none font-sans">UNIDAD</span>
+                                    <span className="text-lg leading-tight">
+                                      {activeRide.assignedUnitNumber}
+                                    </span>
+                                  </div>
+                                )}
+                                <div className="min-w-0">
+                                  <p className="text-base font-bold text-black truncate">
+                                    {activeRide.driverName || 'Chofer asignado'}
+                                  </p>
+                                  <p className="text-xs text-neutral-600">
+                                    Unidad {activeRide.assignedUnitNumber} de 6 · Placa{' '}
+                                    <span className="font-mono font-semibold text-black">
+                                      {assignedUnit?.plate || `TU-${activeRide.assignedUnitNumber}0${activeRide.assignedUnitNumber}`}
+                                    </span>
+                                  </p>
+                                  <p className="text-xs font-semibold text-neutral-800 flex items-center gap-1.5 mt-1">
+                                    <Phone className="w-3.5 h-3.5 text-[#EB2026] shrink-0" />
+                                    <span>Tel / WhatsApp:</span>
+                                    <span className="font-mono font-bold text-black">
+                                      {formatDisplayPhone(activeRide.driverPhone || assignedUnit?.driverPhone || state.settings?.dispatchWhatsApp || '5216567926915')}
+                                    </span>
+                                  </p>
+                                </div>
+                              </div>
+                              <div className="text-right shrink-0">
+                                <span className="font-mono text-xl font-bold text-black tabular-nums">
+                                  ${activeRide.estimatedFare}
+                                </span>
+                                <span className="block text-[11px] text-neutral-500">Efectivo</span>
+                              </div>
+                            </div>
+
+                            {/* Fila de Fotos Verificadas del Taxi y Placas (Permitidas para el cliente) */}
+                            {(taxiPhoto || platePhoto) && (
+                              <div className="pt-2 border-t border-neutral-200">
+                                <div className="flex items-center justify-between mb-1.5">
+                                  <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-600 flex items-center gap-1">
+                                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                                    <span>Vehículo y Placas Verificadas</span>
+                                  </span>
+                                  <span className="text-[10px] text-neutral-400">Toca para ampliar</span>
+                                </div>
+                                <div className="grid grid-cols-2 gap-2">
+                                  {taxiPhoto && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedPhotoPreview({ url: taxiPhoto, title: `Taxi de Unidad ${activeRide.assignedUnitNumber}` })}
+                                      className="group rounded-xl border border-neutral-200 overflow-hidden bg-white hover:border-black p-1 text-left flex items-center gap-2 cursor-pointer transition-all shadow-xs"
+                                    >
+                                      <div className="w-11 h-11 rounded-lg bg-neutral-100 overflow-hidden shrink-0">
+                                        <img src={taxiPhoto} alt="Taxi" className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                                      </div>
+                                      <div className="min-w-0 pr-1">
+                                        <span className="block text-[10px] font-bold uppercase text-neutral-500">Taxi</span>
+                                        <span className="text-xs font-semibold text-black truncate flex items-center gap-1">
+                                          <Eye className="w-3 h-3 text-[#EB2026]" /> Ver foto
+                                        </span>
+                                      </div>
+                                    </button>
+                                  )}
+                                  {platePhoto && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedPhotoPreview({ url: platePhoto, title: `Placa oficial: ${assignedUnit?.plate || `TU-${activeRide.assignedUnitNumber}`}` })}
+                                      className="group rounded-xl border border-neutral-200 overflow-hidden bg-white hover:border-black p-1 text-left flex items-center gap-2 cursor-pointer transition-all shadow-xs"
+                                    >
+                                      <div className="w-11 h-11 rounded-lg bg-neutral-100 overflow-hidden shrink-0">
+                                        <img src={platePhoto} alt="Placas" className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                                      </div>
+                                      <div className="min-w-0 pr-1">
+                                        <span className="block text-[10px] font-bold uppercase text-neutral-500">Placas</span>
+                                        <span className="text-xs font-semibold text-black truncate flex items-center gap-1">
+                                          <Eye className="w-3 h-3 text-[#EB2026]" /> Ver foto
+                                        </span>
+                                      </div>
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
 
                       {assignedUnit?.location ? (
                         <p className="text-xs text-neutral-600 flex items-center gap-1.5">
@@ -1120,14 +1196,31 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
             const driverName = activeRide.driverName || assignedUnit?.driverName || `Chofer Unidad ${activeRide.assignedUnitNumber}`;
             const driverMsg = `Hola ${driverName}, soy ${profile.name}, tu pasajero del viaje en Unidad ${activeRide.assignedUnitNumber}.`;
 
+            const driverAvatar = activeRide.driverAvatarUrl || assignedUnit?.avatarUrl || null;
+            const taxiPhoto = activeRide.taxiPhotoUrl || assignedUnit?.taxiPhotoUrl || null;
+            const platePhoto = activeRide.platePhotoUrl || assignedUnit?.platePhotoUrl || null;
+
             return (
               <div className="rounded-2xl bg-black text-white p-5 space-y-4 shadow-lg border-2 border-[#EB2026]">
                 <div className="flex items-center justify-between gap-3 border-b border-neutral-800 pb-3">
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-12 h-12 rounded-xl bg-[#EB2026] text-white flex flex-col items-center justify-center shrink-0 font-mono font-bold">
-                      <span className="text-[10px] leading-none font-sans">UNIDAD</span>
-                      <span className="text-lg leading-tight">{activeRide.assignedUnitNumber}</span>
-                    </div>
+                    {driverAvatar ? (
+                      <div className="relative w-14 h-14 rounded-2xl overflow-hidden border-2 border-[#EB2026] bg-neutral-900 shrink-0 shadow-md">
+                        <img
+                          src={driverAvatar}
+                          alt={driverName}
+                          className="w-full h-full object-cover"
+                        />
+                        <span className="absolute bottom-0 right-0 bg-[#EB2026] text-white text-[9px] font-mono font-bold px-1 rounded-tl-md">
+                          U{activeRide.assignedUnitNumber}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="w-12 h-12 rounded-xl bg-[#EB2026] text-white flex flex-col items-center justify-center shrink-0 font-mono font-bold">
+                        <span className="text-[10px] leading-none font-sans">UNIDAD</span>
+                        <span className="text-lg leading-tight">{activeRide.assignedUnitNumber}</span>
+                      </div>
+                    )}
                     <div className="min-w-0">
                       <span className="text-xs text-neutral-400 font-medium block">
                         Chofer asignado a tu viaje
@@ -1142,6 +1235,46 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
                     Viaje Activo
                   </span>
                 </div>
+
+                {/* Miniaturas de fotos de vehículo y placa */}
+                {(taxiPhoto || platePhoto) && (
+                  <div className="bg-neutral-900/90 rounded-xl p-3 border border-neutral-800 space-y-2">
+                    <span className="text-[11px] font-bold uppercase text-neutral-400 flex items-center gap-1">
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Fotos oficiales de la unidad asignada</span>
+                    </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      {taxiPhoto && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedPhotoPreview({ url: taxiPhoto, title: `Taxi de Unidad ${activeRide.assignedUnitNumber}` })}
+                          className="rounded-xl border border-neutral-700 bg-neutral-800 hover:border-white p-1 text-left flex items-center gap-2 cursor-pointer transition-colors"
+                        >
+                          <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0 bg-black">
+                            <img src={taxiPhoto} alt="Taxi" className="w-full h-full object-cover" />
+                          </div>
+                          <span className="text-xs font-bold text-neutral-200 truncate flex items-center gap-1">
+                            <Eye className="w-3 h-3 text-[#EB2026]" /> Ver Taxi
+                          </span>
+                        </button>
+                      )}
+                      {platePhoto && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedPhotoPreview({ url: platePhoto, title: `Placa oficial: ${assignedUnit?.plate || `TU-${activeRide.assignedUnitNumber}`}` })}
+                          className="rounded-xl border border-neutral-700 bg-neutral-800 hover:border-white p-1 text-left flex items-center gap-2 cursor-pointer transition-colors"
+                        >
+                          <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0 bg-black">
+                            <img src={platePhoto} alt="Placas" className="w-full h-full object-cover" />
+                          </div>
+                          <span className="text-xs font-bold text-neutral-200 truncate flex items-center gap-1">
+                            <Eye className="w-3 h-3 text-[#EB2026]" /> Ver Placa
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 <div className="bg-neutral-900 rounded-xl p-3.5 border border-neutral-800 space-y-1">
                   <span className="text-xs text-neutral-400 block font-medium">
@@ -1301,6 +1434,46 @@ export const PassengerWorkspace: React.FC<PassengerWorkspaceProps> = ({
               Guardar cambios
             </button>
           </form>
+        </div>
+      )}
+
+      {/* Modal Lightbox para Ampliar Fotografías del Taxi y Placas */}
+      {selectedPhotoPreview && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xs p-4 animate-fade-in"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setSelectedPhotoPreview(null)}
+        >
+          <div
+            className="relative max-w-lg w-full bg-black rounded-3xl overflow-hidden border border-neutral-700 shadow-2xl p-4 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between text-white">
+              <h3 className="text-sm font-bold truncate flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                <span>{selectedPhotoPreview.title}</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setSelectedPhotoPreview(null)}
+                className="p-1.5 rounded-full hover:bg-neutral-800 text-neutral-400 hover:text-white cursor-pointer"
+                aria-label="Cerrar"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="rounded-2xl overflow-hidden bg-neutral-900 max-h-[70vh] flex items-center justify-center">
+              <img
+                src={selectedPhotoPreview.url}
+                alt={selectedPhotoPreview.title}
+                className="max-h-[70vh] w-auto max-w-full object-contain"
+              />
+            </div>
+            <p className="text-[11px] text-neutral-400 text-center">
+              Fotografía oficial registrada en Grupo Taxis Unidos
+            </p>
+          </div>
         </div>
       )}
     </AppShell>
