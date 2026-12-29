@@ -51,6 +51,7 @@ export const RoleSelectorScreen: React.FC<RoleSelectorScreenProps> = ({
   const [regInePhoto, setRegInePhoto] = useState('');
   const [regLicensePhoto, setRegLicensePhoto] = useState('');
   const [regError, setRegError] = useState('');
+  const [regSubmitted, setRegSubmitted] = useState(false);
 
   const handlePassengerCardClick = () => {
     if (savedPassenger?.name && savedPassenger?.phone) {
@@ -65,6 +66,7 @@ export const RoleSelectorScreen: React.FC<RoleSelectorScreenProps> = ({
     setDError('');
     setDPassword('');
     setRegError('');
+    setRegSubmitted(false);
     setModalRole('driver');
   };
 
@@ -181,21 +183,7 @@ export const RoleSelectorScreen: React.FC<RoleSelectorScreenProps> = ({
         return;
       }
 
-      const profile: DriverProfile = {
-        unitNumber: Number(regUnitNumber),
-        username: regUsername.trim().toLowerCase(),
-        name: regFullName.trim(),
-        phone: regPhone.trim(),
-        plate: regPlate.trim().toUpperCase(),
-        avatarUrl: regAvatar,
-        taxiPhotoUrl: regTaxiPhoto,
-        platePhotoUrl: regPlatePhoto,
-        inePhotoUrl: regInePhoto,
-        licensePhotoUrl: regLicensePhoto,
-      };
-
-      await onEnterDriver(profile);
-      setModalRole(null);
+      setRegSubmitted(true);
     } catch (err) {
       setRegError(err instanceof Error ? err.message : 'Error registrando chofer.');
     } finally {
@@ -356,40 +344,87 @@ export const RoleSelectorScreen: React.FC<RoleSelectorScreenProps> = ({
               </button>
             </div>
 
-            {/* Selector de modo: Iniciar Sesión vs Registro */}
-            <div className="grid grid-cols-2 p-1 bg-neutral-100 rounded-xl">
-              <button
-                type="button"
-                onClick={() => {
-                  setDriverMode('login');
-                  setDError('');
-                }}
-                className={`py-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                  driverMode === 'login'
-                    ? 'bg-white text-black shadow-xs'
-                    : 'text-neutral-600 hover:text-black'
-                }`}
-              >
-                Iniciar Sesión
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDriverMode('register');
-                  setRegError('');
-                }}
-                className={`py-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                  driverMode === 'register'
-                    ? 'bg-white text-black shadow-xs'
-                    : 'text-neutral-600 hover:text-black'
-                }`}
-              >
-                Nuevo Chofer (Registro)
-              </button>
-            </div>
+            {regSubmitted ? (
+              <div className="py-6 px-2 text-center space-y-5">
+                <div className="w-16 h-16 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto shadow-xs">
+                  <CheckCircle2 className="w-9 h-9" />
+                </div>
 
-            {/* Formulario 1: Inicio de Sesión */}
-            {driverMode === 'login' && (
+                <div className="space-y-1.5">
+                  <h3 className="text-xl font-bold text-black">
+                    ¡Solicitud de Registro Enviada!
+                  </h3>
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-900 text-xs font-bold">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    Estado: Pendiente de Aprobación Oficial
+                  </span>
+                </div>
+
+                <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200 text-left text-xs text-neutral-700 space-y-2">
+                  <p>
+                    <span className="font-bold text-black">Chofer:</span> {regFullName}
+                  </p>
+                  <p>
+                    <span className="font-bold text-black">Unidad:</span> #{regUnitNumber} · <span className="font-bold text-black">Placas:</span> {regPlate}
+                  </p>
+                  <p>
+                    <span className="font-bold text-black">Usuario asignado:</span>{' '}
+                    <span className="font-mono font-bold text-black">{regUsername}</span>
+                  </p>
+                  <div className="pt-2 border-t border-neutral-200 text-neutral-600 text-[11px] leading-relaxed">
+                    Tus documentos oficiales (INE, Licencia, fotos de taxi y placas) fueron enviados al Administrador <strong>Haroldo Anguiano (haroldo90)</strong>. Por seguridad de los usuarios, tu cuenta será activada una vez que tus documentos sean verificados.
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDUsername(regUsername);
+                    setDPassword('');
+                    setDriverMode('login');
+                    setRegSubmitted(false);
+                  }}
+                  className="w-full min-h-[50px] rounded-xl bg-black hover:bg-neutral-800 text-white font-bold text-sm transition-all cursor-pointer shadow-md"
+                >
+                  Entendido / Volver al Acceso Chofer
+                </button>
+              </div>
+            ) : (
+              <>
+                {/* Selector de modo: Iniciar Sesión vs Registro */}
+                <div className="grid grid-cols-2 p-1 bg-neutral-100 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDriverMode('login');
+                      setDError('');
+                    }}
+                    className={`py-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+                      driverMode === 'login'
+                        ? 'bg-white text-black shadow-xs'
+                        : 'text-neutral-600 hover:text-black'
+                    }`}
+                  >
+                    Iniciar Sesión
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDriverMode('register');
+                      setRegError('');
+                    }}
+                    className={`py-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+                      driverMode === 'register'
+                        ? 'bg-white text-black shadow-xs'
+                        : 'text-neutral-600 hover:text-black'
+                    }`}
+                  >
+                    Nuevo Chofer (Registro)
+                  </button>
+                </div>
+
+                {/* Formulario 1: Inicio de Sesión */}
+                {driverMode === 'login' && (
               <form onSubmit={(e) => void handleDriverSubmit(e)} className="space-y-4 pt-1">
                 <div className="space-y-3.5">
                   <div>
@@ -663,7 +698,7 @@ export const RoleSelectorScreen: React.FC<RoleSelectorScreenProps> = ({
                   disabled={submitting}
                   className="w-full min-h-[52px] rounded-xl bg-[#EB2026] hover:bg-[#C8191E] disabled:opacity-60 active:scale-[0.99] text-white font-bold text-base transition-all cursor-pointer shadow-md"
                 >
-                  {submitting ? 'Guardando registro y fotos...' : 'Completar Registro y Entrar'}
+                  {submitting ? 'Enviando solicitud y documentos...' : 'Enviar Solicitud de Registro (Para Aprobación)'}
                 </button>
 
                 <div className="text-center pt-1">
@@ -679,6 +714,8 @@ export const RoleSelectorScreen: React.FC<RoleSelectorScreenProps> = ({
                   </button>
                 </div>
               </form>
+            )}
+              </>
             )}
           </div>
         </div>

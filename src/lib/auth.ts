@@ -31,6 +31,7 @@ export async function verifyDriverCredentials(
   platePhotoUrl?: string;
   inePhotoUrl?: string;
   licensePhotoUrl?: string;
+  status?: string;
   error?: string;
 }> {
   const cleanUser = usernameInput.trim().toLowerCase();
@@ -45,7 +46,7 @@ export async function verifyDriverCredentials(
 
   const localAccount = DRIVER_ACCOUNTS[cleanUser];
 
-  // 1. Supabase driver_accounts check (has live phone, photos and custom full name)
+  // 1. Supabase driver_accounts check (has live phone, photos, status and custom full name)
   if (isSupabaseConfigured) {
     try {
       const { data, error } = await supabase
@@ -56,6 +57,28 @@ export async function verifyDriverCredentials(
 
       if (!error && data) {
         if (data.password === cleanPass) {
+          const accountStatus = data.status || 'pending';
+
+          // Verificar si la cuenta ha sido aprobada por Haroldo90
+          if (accountStatus === 'pending') {
+            return {
+              success: false,
+              error: 'Tu solicitud de registro está en revisión por la administración. Haroldo90 debe validar tus documentos antes de que puedas iniciar turno.',
+            };
+          }
+          if (accountStatus === 'rejected') {
+            return {
+              success: false,
+              error: 'Tu solicitud de chofer no fue aprobada por la administración. Comunícate con la central de Taxis Unidos.',
+            };
+          }
+          if (accountStatus === 'suspended') {
+            return {
+              success: false,
+              error: 'Tu cuenta ha sido pausada/suspendida temporalmente por la administración. Comunícate con Haroldo90.',
+            };
+          }
+
           return {
             success: true,
             unitNumber: data.unit_number,
@@ -67,6 +90,7 @@ export async function verifyDriverCredentials(
             platePhotoUrl: data.plate_photo_url || undefined,
             inePhotoUrl: data.ine_photo_url || undefined,
             licensePhotoUrl: data.license_photo_url || undefined,
+            status: accountStatus,
           };
         } else {
           return { success: false, error: 'Contraseña incorrecta. Verifica tu clave.' };
@@ -86,6 +110,7 @@ export async function verifyDriverCredentials(
         defaultName: localAccount.defaultName,
         plate: localAccount.plate,
         phone: localAccount.phone || '5216567926915',
+        status: 'approved',
       };
     } else {
       return { success: false, error: 'Contraseña incorrecta. Verifica tu clave.' };
@@ -114,7 +139,7 @@ export interface RegisterDriverPayload {
 
 export async function registerDriverAccount(
   payload: RegisterDriverPayload
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; error?: string; pendingApproval?: boolean }> {
   const username = payload.username.trim().toLowerCase();
   const password = payload.password.trim();
   const fullName = payload.fullName.trim();
@@ -167,7 +192,7 @@ export async function registerDriverAccount(
         updated_at: new Date().toISOString(),
       });
 
-      // Insert en driver_accounts
+      // Insert en driver_accounts con estado 'pending' (requiere aprobación de Haroldo90)
       const { error: insertError } = await supabase.from('driver_accounts').insert({
         username,
         password,
@@ -180,7 +205,7 @@ export async function registerDriverAccount(
         plate_photo_url: payload.platePhotoUrl || '',
         ine_photo_url: payload.inePhotoUrl || '',
         license_photo_url: payload.licensePhotoUrl || '',
-        status: 'approved',
+        status: 'pending',
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       });
@@ -205,5 +230,60 @@ export async function registerDriverAccount(
     phone,
   };
 
-  return { success: true };
+  return { success: true, pendingApproval: true };
+}
+
+export async function updateDriverAccountStatus(
+  username: string,
+  newStatus: 'approved' | 'rejected' | 'suspended' | 'pending'
+): Promise<{ success: boolean; error?: string }> {
+  if (!isSupabaseConfigured) {
+    return { success: true };
+  }
+
+  try {
+    const { data: account, error: fetchErr } = await supabase
+      .from('driver_accounts')
+      .select('*')
+      .eq('username', username)
+      .maybeSingle();
+
+    if (fetchErr || !account) {
+      return { success: false, error: 'Cuenta de chofer no encontrada.' };
+    }
+
+    const { error: updateErr } = await supabase
+      .from('driver_accounts')
+      .update({
+        status: newStatus,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('username', username);
+
+    if (updateErr) {
+      return { success: false, error: updateErr.message };
+    }
+
+    // Si es aprobado, asegurar que la unidad esté registrada y sincronizada en units
+    if (newStatus === 'approved') {
+      await supabase.from('units').upsert({
+        unit_number: account.unit_number,
+        driver_name: account.full_name,
+        driver_phone: account.whatsapp_phone,
+        plate: account.plate,
+        avatar_url: account.avatar_url || '',
+        taxi_photo_url: account.taxi_photo_url || '',
+        plate_photo_url: account.plate_photo_url || '',
+        status: 'offline',
+        updated_at: new Date().toISOString(),
+      });
+    }
+
+    return { success: true };
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Error al actualizar estado en Supabase.',
+    };
+  }
 }

@@ -21,9 +21,9 @@ create table if not exists public.units (
   updated_at timestamptz not null default now()
 );
 
--- Asegurar restricción de unidad 1 a 10 (por si la tabla ya existía con 1 a 6)
+-- Asegurar restricción de unidad 1 a 50 (para permitir nuevas unidades registradas)
 alter table public.units drop constraint if exists units_unit_number_check;
-alter table public.units add constraint units_unit_number_check check (unit_number between 1 and 10);
+alter table public.units add constraint units_unit_number_check check (unit_number between 1 and 50);
 
 -- Si la tabla ya existía, añadir las columnas de fotos sin borrar datos
 alter table public.units 
@@ -44,19 +44,19 @@ create table if not exists public.driver_accounts (
   plate_photo_url text default '',
   ine_photo_url text default '',
   license_photo_url text default '',
-  status text default 'approved',
+  status text not null default 'pending' check (status in ('pending', 'approved', 'rejected', 'suspended')),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
--- Si la tabla ya existía, añadir las columnas de fotos y documentos sin borrar datos
+-- Si la tabla ya existía, añadir las columnas de fotos, documentos y estado sin borrar datos
 alter table public.driver_accounts 
   add column if not exists avatar_url text default '',
   add column if not exists taxi_photo_url text default '',
   add column if not exists plate_photo_url text default '',
   add column if not exists ine_photo_url text default '',
   add column if not exists license_photo_url text default '',
-  add column if not exists status text default 'approved';
+  add column if not exists status text default 'pending';
 
 -- 3. Tabla de Viajes (Solicitudes y estados de viaje)
 create table if not exists public.rides (
@@ -205,19 +205,20 @@ insert into public.units (unit_number, plate, status, driver_name) values
 on conflict (unit_number) do nothing;
 
 -- 9. Credenciales autorizadas para los choferes (Contraseña: Chevropar#1970)
-insert into public.driver_accounts (username, password, unit_number, full_name, plate) values
-  ('taxi-1', 'Chevropar#1970', 1, 'Chofer Unidad 1', 'TU-101'),
-  ('taxi-2', 'Chevropar#1970', 2, 'Chofer Unidad 2', 'TU-202'),
-  ('taxi-3', 'Chevropar#1970', 3, 'Chofer Unidad 3', 'TU-303'),
-  ('taxi-4', 'Chevropar#1970', 4, 'Chofer Unidad 4', 'TU-404'),
-  ('taxi-5', 'Chevropar#1970', 5, 'Chofer Unidad 5', 'TU-505'),
-  ('taxi-6', 'Chevropar#1970', 6, 'Chofer Unidad 6', 'TU-606'),
-  ('haroldo90', 'Chevropar#1970', 7, 'Haroldo Anguiano', 'TU-707')
+insert into public.driver_accounts (username, password, unit_number, full_name, plate, status) values
+  ('taxi-1', 'Chevropar#1970', 1, 'Chofer Unidad 1', 'TU-101', 'approved'),
+  ('taxi-2', 'Chevropar#1970', 2, 'Chofer Unidad 2', 'TU-202', 'approved'),
+  ('taxi-3', 'Chevropar#1970', 3, 'Chofer Unidad 3', 'TU-303', 'approved'),
+  ('taxi-4', 'Chevropar#1970', 4, 'Chofer Unidad 4', 'TU-404', 'approved'),
+  ('taxi-5', 'Chevropar#1970', 5, 'Chofer Unidad 5', 'TU-505', 'approved'),
+  ('taxi-6', 'Chevropar#1970', 6, 'Chofer Unidad 6', 'TU-606', 'approved'),
+  ('haroldo90', 'Chevropar#1970', 7, 'Haroldo Anguiano', 'TU-707', 'approved')
 on conflict (username) do update set
   password = excluded.password,
   unit_number = excluded.unit_number,
   full_name = excluded.full_name,
-  plate = excluded.plate;
+  plate = excluded.plate,
+  status = 'approved';
 
 -- 10. Configuración inicial de tarifas y número de WhatsApp de despacho central
 insert into public.app_settings (

@@ -1,8 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
+  Ban,
   Calculator,
   Car,
+  Check,
   CheckCircle2,
   Clock,
   DollarSign,
@@ -10,19 +13,24 @@ import {
   Eye,
   FileText,
   Lock,
+  Maximize2,
   MessageCircle,
   Moon,
   RefreshCw,
   Save,
   ShieldCheck,
   Sun,
+  UserCheck,
   Users,
+  UserX,
   X,
+  XCircle,
   Zap,
 } from 'lucide-react';
 import type { AppFareSettings, TaxiUnit } from '../types';
 import { calculateDynamicFare, DEFAULT_FARE_SETTINGS, isNightTime } from '../types';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { updateDriverAccountStatus } from '../lib/auth';
 
 interface AdminFareSettingsViewProps {
   settings: AppFareSettings;
@@ -84,32 +92,115 @@ export const AdminFareSettingsView: React.FC<AdminFareSettingsViewProps> = ({
     status?: string;
   }>>([]);
   const [loadingAccounts, setLoadingAccounts] = useState(false);
-  const [docPreview, setDocPreview] = useState<{ url: string; title: string; driver: string } | null>(null);
+  const [accountsFilter, setAccountsFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
+  const [statusActionLoading, setStatusActionLoading] = useState<string | null>(null);
+  const [statusFeedback, setStatusFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [docPreview, setDocPreview] = useState<{
+    url: string;
+    title: string;
+    driver: string;
+    username?: string;
+    unitNumber?: number;
+    plate?: string;
+    status?: string;
+  } | null>(null);
+
+  const fetchAccounts = async () => {
+    if (!isSupabaseConfigured) return;
+    setLoadingAccounts(true);
+    try {
+      const { data, error } = await supabase
+        .from('driver_accounts')
+        .select('*')
+        .order('unit_number', { ascending: true });
+      if (!error && data) {
+        setDriverAccounts(data);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setLoadingAccounts(false);
+    }
+  };
 
   useEffect(() => {
-    let mounted = true;
-    const fetchAccounts = async () => {
-      if (!isSupabaseConfigured) return;
-      setLoadingAccounts(true);
-      try {
-        const { data, error } = await supabase
-          .from('driver_accounts')
-          .select('*')
-          .order('unit_number', { ascending: true });
-        if (!error && data && mounted) {
-          setDriverAccounts(data);
-        }
-      } catch {
-        // ignore
-      } finally {
-        if (mounted) setLoadingAccounts(false);
-      }
-    };
-    fetchAccounts();
-    return () => {
-      mounted = false;
-    };
+    void fetchAccounts();
   }, []);
+
+  useEffect(() => {
+    if (!statusFeedback) return;
+    const timer = setTimeout(() => {
+      setStatusFeedback(null);
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [statusFeedback]);
+
+  const handleUpdateAccountStatus = async (
+    username: string,
+    newStatus: 'approved' | 'rejected' | 'suspended'
+  ) => {
+    setStatusActionLoading(username);
+    setStatusFeedback(null);
+    try {
+      const res = await updateDriverAccountStatus(username, newStatus);
+      if (res.success) {
+        setDriverAccounts((prev) =>
+          prev.map((acc) => (acc.username === username ? { ...acc, status: newStatus } : acc))
+        );
+        if (docPreview && docPreview.username === username) {
+          setDocPreview((prev) => (prev ? { ...prev, status: newStatus } : null));
+        }
+        const label =
+          newStatus === 'approved'
+            ? 'Aprobada'
+            : newStatus === 'rejected'
+            ? 'Rechazada'
+            : 'Suspendida';
+        setStatusFeedback({
+          type: 'success',
+          message: `La cuenta de "${username}" ha sido ${label} exitosamente en Supabase.`,
+        });
+      } else {
+        setStatusFeedback({
+          type: 'error',
+          message: res.error || 'No se pudo actualizar el estado de la cuenta.',
+        });
+      }
+    } catch (err) {
+      setStatusFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Error al conectar con la base de datos.',
+      });
+    } finally {
+      setStatusActionLoading(null);
+    }
+  };
+
+  const pendingCount = useMemo(
+    () => driverAccounts.filter((a) => (a.status || 'pending') === 'pending').length,
+    [driverAccounts]
+  );
+  const approvedCount = useMemo(
+    () => driverAccounts.filter((a) => a.status === 'approved').length,
+    [driverAccounts]
+  );
+  const rejectedCount = useMemo(
+    () => driverAccounts.filter((a) => a.status === 'rejected' || a.status === 'suspended').length,
+    [driverAccounts]
+  );
+
+  const filteredAccounts = useMemo(() => {
+    if (accountsFilter === 'pending') {
+      return driverAccounts.filter((a) => (a.status || 'pending') === 'pending');
+    }
+    if (accountsFilter === 'approved') {
+      return driverAccounts.filter((a) => a.status === 'approved');
+    }
+    if (accountsFilter === 'rejected') {
+      return driverAccounts.filter((a) => a.status === 'rejected' || a.status === 'suspended');
+    }
+    return driverAccounts;
+  }, [driverAccounts, accountsFilter]);
 
   // Check if right now is night time according to currently edited values
   const now = new Date();
@@ -628,119 +719,416 @@ export const AdminFareSettingsView: React.FC<AdminFareSettingsViewProps> = ({
         <section className="rounded-2xl bg-white border border-neutral-200 p-5 sm:p-6 shadow-xs space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-black text-white flex items-center justify-center">
+              <div className="w-10 h-10 rounded-xl bg-black text-white flex items-center justify-center shrink-0">
                 <Users className="w-5 h-5 text-[#EB2026]" />
               </div>
               <div>
-                <h2 className="text-base sm:text-lg font-bold text-black">
-                  Expedientes y Documentación de Choferes
+                <h2 className="text-base sm:text-lg font-bold text-black flex items-center gap-2">
+                  <span>Expedientes y Aprobación de Choferes</span>
+                  {pendingCount > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-amber-500 text-white text-[11px] font-bold">
+                      {pendingCount} Pendiente{pendingCount > 1 ? 's' : ''}
+                    </span>
+                  )}
                 </h2>
                 <p className="text-xs text-neutral-500">
-                  Panel de auditoría exclusiva para Haroldo90. Consulta identificaciones (INE), licencias, taxis y placas.
+                  Panel de validación exclusivo para Haroldo90. Revisa documentos oficiales (INE, Licencia, Taxi y Placas) en tamaño grande y aprueba o rechaza solicitudes de registro.
                 </p>
               </div>
             </div>
 
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-900 text-xs font-bold shrink-0">
-              <Lock className="w-3.5 h-3.5" />
-              Documentos Confidenciales
-            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void fetchAccounts()}
+                disabled={loadingAccounts}
+                className="px-3 py-1.5 rounded-xl border border-neutral-300 bg-white hover:bg-neutral-50 text-xs font-semibold text-neutral-700 flex items-center gap-1.5 cursor-pointer shadow-2xs transition-colors"
+                title="Volver a cargar solicitudes desde Supabase"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-neutral-500 ${loadingAccounts ? 'animate-spin' : ''}`} />
+                <span>Actualizar</span>
+              </button>
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold shrink-0">
+                <Lock className="w-3.5 h-3.5 text-amber-600" />
+                Confidencial
+              </span>
+            </div>
+          </div>
+
+          {/* Status update feedback alert (auto-closes in 5s) */}
+          {statusFeedback && (
+            <div
+              className={`p-3.5 rounded-xl border text-xs flex items-center justify-between gap-3 animate-fade-in ${
+                statusFeedback.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                  : 'bg-rose-50 border-rose-300 text-rose-900'
+              }`}
+            >
+              <div className="flex items-center gap-2 font-medium">
+                {statusFeedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                )}
+                <span>{statusFeedback.message}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStatusFeedback(null)}
+                className="p-1 rounded-lg hover:bg-black/10 cursor-pointer"
+                aria-label="Cerrar aviso"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Filter tabs */}
+          <div className="flex flex-wrap gap-2 pt-1 border-b border-neutral-200 pb-3">
+            <button
+              type="button"
+              onClick={() => setAccountsFilter('all')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                accountsFilter === 'all'
+                  ? 'bg-black text-white shadow-xs'
+                  : 'bg-neutral-100 text-neutral-600 hover:text-black hover:bg-neutral-200'
+              }`}
+            >
+              Todos ({driverAccounts.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setAccountsFilter('pending')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                accountsFilter === 'pending'
+                  ? 'bg-amber-500 text-white shadow-xs'
+                  : 'bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200'
+              }`}
+            >
+              {pendingCount > 0 && <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />}
+              <span>Pendientes ({pendingCount})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setAccountsFilter('approved')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                accountsFilter === 'approved'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200'
+              }`}
+            >
+              Aprobados ({approvedCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setAccountsFilter('rejected')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                accountsFilter === 'rejected'
+                  ? 'bg-rose-600 text-white shadow-xs'
+                  : 'bg-rose-50 text-rose-800 hover:bg-rose-100 border border-rose-200'
+              }`}
+            >
+              Rechazados / Pausados ({rejectedCount})
+            </button>
           </div>
 
           {loadingAccounts ? (
-            <p className="text-xs text-neutral-500 py-3">Cargando expedientes de choferes...</p>
-          ) : driverAccounts.length === 0 ? (
-            <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200 text-neutral-600 text-xs">
-              Los nuevos choferes que se registren en la app aparecerán aquí con sus fotografías de perfil, taxi, placas, INE y licencia para tu revisión.
+            <div className="py-8 text-center text-xs text-neutral-500 space-y-2">
+              <RefreshCw className="w-5 h-5 mx-auto animate-spin text-neutral-400" />
+              <p>Cargando expedientes de choferes...</p>
+            </div>
+          ) : filteredAccounts.length === 0 ? (
+            <div className="p-6 rounded-xl bg-neutral-50 border border-neutral-200 text-center text-xs text-neutral-600 space-y-1">
+              <p className="font-bold text-neutral-800">
+                {accountsFilter === 'pending'
+                  ? 'No hay solicitudes de choferes pendientes de revisión.'
+                  : accountsFilter === 'rejected'
+                  ? 'No hay choferes en lista de rechazados o suspendidos.'
+                  : 'No se encontraron choferes registrados en esta categoría.'}
+              </p>
+              <p className="text-neutral-500">
+                Cuando un nuevo taxista se registre con sus fotografías oficiales, aparecerá aquí para tu validación.
+              </p>
             </div>
           ) : (
             <div className="space-y-3">
-              {driverAccounts.map((account) => (
-                <div
-                  key={account.username}
-                  className="rounded-xl border border-neutral-200 bg-[#FBFBFC] p-4 flex flex-col md:flex-row md:items-center justify-between gap-4"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    {account.avatar_url ? (
-                      <div className="relative w-12 h-12 rounded-xl overflow-hidden border border-neutral-300 bg-neutral-200 shrink-0">
-                        <img src={account.avatar_url} alt={account.full_name} className="w-full h-full object-cover" />
-                        <span className="absolute bottom-0 right-0 bg-[#EB2026] text-white text-[8px] font-mono font-bold px-1 rounded-tl-sm">
-                          U{account.unit_number}
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="w-12 h-12 rounded-xl bg-[#EB2026] text-white flex flex-col items-center justify-center font-mono font-bold shrink-0">
-                        <span className="text-[9px] leading-none">UNIDAD</span>
-                        <span className="text-base leading-tight">{account.unit_number}</span>
-                      </div>
-                    )}
+              {filteredAccounts.map((account) => {
+                const isPending = (account.status || 'pending') === 'pending';
+                const isApproved = account.status === 'approved';
+                const isRejected = account.status === 'rejected';
+                const isSuspended = account.status === 'suspended';
 
-                    <div className="min-w-0">
-                      <p className="text-sm font-bold text-black truncate">
-                        {account.full_name || `Chofer Unidad ${account.unit_number}`}
-                      </p>
-                      <p className="text-xs text-neutral-500 font-mono">
-                        Usuario: <span className="text-black font-semibold">{account.username}</span> · Placa:{' '}
-                        <span className="text-black font-semibold">{account.plate || `TU-${account.unit_number}`}</span>
-                      </p>
-                      <p className="text-xs text-neutral-600 font-mono mt-0.5">
-                        WhatsApp: <span className="font-bold text-black">{account.whatsapp_phone}</span>
-                      </p>
+                return (
+                  <div
+                    key={account.username}
+                    className={`rounded-2xl border p-4.5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-colors ${
+                      isPending
+                        ? 'border-amber-300 bg-amber-50/30'
+                        : isRejected
+                        ? 'border-rose-200 bg-rose-50/20'
+                        : 'border-neutral-200 bg-[#FBFBFC]'
+                    }`}
+                  >
+                    {/* Chofer info & clickable avatar */}
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      {account.avatar_url ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDocPreview({
+                              url: account.avatar_url!,
+                              title: 'Fotografía de Perfil del Chofer',
+                              driver: account.full_name || account.username,
+                              username: account.username,
+                              unitNumber: account.unit_number,
+                              plate: account.plate,
+                              status: account.status || 'pending',
+                            })
+                          }
+                          className="relative w-14 h-14 rounded-2xl overflow-hidden border-2 border-neutral-300 hover:border-[#EB2026] group bg-neutral-200 shrink-0 cursor-pointer shadow-xs transition-all"
+                          title="Clic para ver foto de perfil en tamaño grande"
+                        >
+                          <img
+                            src={account.avatar_url}
+                            alt={account.full_name}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                          />
+                          <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity text-white">
+                            <Maximize2 className="w-4 h-4" />
+                          </div>
+                          <span className="absolute bottom-0 right-0 bg-[#EB2026] text-white text-[9px] font-mono font-bold px-1 rounded-tl-sm">
+                            U{account.unit_number}
+                          </span>
+                        </button>
+                      ) : (
+                        <div className="w-14 h-14 rounded-2xl bg-[#EB2026] text-white flex flex-col items-center justify-center font-mono font-bold shrink-0 shadow-xs">
+                          <span className="text-[9px] leading-none">UNIDAD</span>
+                          <span className="text-lg leading-tight">{account.unit_number}</span>
+                        </div>
+                      )}
+
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-sm font-bold text-black truncate">
+                            {account.full_name || `Chofer Unidad ${account.unit_number}`}
+                          </p>
+                          {isPending && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-bold">
+                              <Clock className="w-3 h-3 text-amber-600" />
+                              Pendiente de Revisión
+                            </span>
+                          )}
+                          {isApproved && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300 text-[11px] font-bold">
+                              <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                              Aprobado y Activo
+                            </span>
+                          )}
+                          {isRejected && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-900 border border-rose-300 text-[11px] font-bold">
+                              <XCircle className="w-3 h-3 text-rose-600" />
+                              Rechazado
+                            </span>
+                          )}
+                          {isSuspended && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-neutral-200 text-neutral-800 border border-neutral-300 text-[11px] font-bold">
+                              <Ban className="w-3 h-3 text-neutral-600" />
+                              Pausado / Suspendido
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="text-xs text-neutral-500 font-mono">
+                          Usuario: <span className="text-black font-semibold">{account.username}</span> · Unidad:{' '}
+                          <span className="text-black font-semibold">#{account.unit_number}</span> · Placas:{' '}
+                          <span className="text-black font-semibold">{account.plate || `TU-${account.unit_number}`}</span>
+                        </p>
+                        <p className="text-xs text-neutral-600 font-mono">
+                          WhatsApp:{' '}
+                          <a
+                            href={`https://wa.me/${account.whatsapp_phone.replace(/[^\d]/g, '')}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-bold text-emerald-700 hover:underline"
+                          >
+                            {account.whatsapp_phone}
+                          </a>
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Botones de documentos (Clic para ver en grande) y acciones de aprobación */}
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
+                      {/* Document photo triggers */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {account.avatar_url && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDocPreview({
+                                url: account.avatar_url!,
+                                title: 'Fotografía de Perfil del Chofer',
+                                driver: account.full_name || account.username,
+                                username: account.username,
+                                unitNumber: account.unit_number,
+                                plate: account.plate,
+                                status: account.status || 'pending',
+                              })
+                            }
+                            className="px-2.5 py-1.5 rounded-xl border border-neutral-300 bg-white hover:bg-neutral-50 text-xs font-semibold text-neutral-800 flex items-center gap-1 cursor-pointer shadow-2xs"
+                            title="Ver fotografía de perfil en grande"
+                          >
+                            <Eye className="w-3.5 h-3.5 text-neutral-500" />
+                            <span>Perfil</span>
+                          </button>
+                        )}
+
+                        {account.taxi_photo_url ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDocPreview({
+                                url: account.taxi_photo_url!,
+                                title: 'Fotografía del Taxi / Vehículo',
+                                driver: account.full_name || account.username,
+                                username: account.username,
+                                unitNumber: account.unit_number,
+                                plate: account.plate,
+                                status: account.status || 'pending',
+                              })
+                            }
+                            className="px-2.5 py-1.5 rounded-xl border border-neutral-300 bg-white hover:bg-neutral-50 text-xs font-semibold text-neutral-800 flex items-center gap-1 cursor-pointer shadow-2xs"
+                            title="Ver vehículo en grande"
+                          >
+                            <Car className="w-3.5 h-3.5 text-neutral-500" />
+                            <span>Taxi</span>
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-neutral-400 px-1.5">Sin foto taxi</span>
+                        )}
+
+                        {account.plate_photo_url ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDocPreview({
+                                url: account.plate_photo_url!,
+                                title: 'Fotografía Oficial de Placas',
+                                driver: account.full_name || account.username,
+                                username: account.username,
+                                unitNumber: account.unit_number,
+                                plate: account.plate,
+                                status: account.status || 'pending',
+                              })
+                            }
+                            className="px-2.5 py-1.5 rounded-xl border border-neutral-300 bg-white hover:bg-neutral-50 text-xs font-semibold text-neutral-800 flex items-center gap-1 cursor-pointer shadow-2xs"
+                            title="Ver placas en grande"
+                          >
+                            <Eye className="w-3.5 h-3.5 text-neutral-500" />
+                            <span>Placas</span>
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-neutral-400 px-1.5">Sin foto placas</span>
+                        )}
+
+                        {account.ine_photo_url ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDocPreview({
+                                url: account.ine_photo_url!,
+                                title: 'Identificación Oficial (INE)',
+                                driver: account.full_name || account.username,
+                                username: account.username,
+                                unitNumber: account.unit_number,
+                                plate: account.plate,
+                                status: account.status || 'pending',
+                              })
+                            }
+                            className="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-xs font-bold text-amber-900 flex items-center gap-1 cursor-pointer shadow-2xs"
+                            title="Ver documento oficial INE en grande"
+                          >
+                            <FileText className="w-3.5 h-3.5 text-amber-700" />
+                            <span>INE</span>
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-neutral-400 px-1.5">Sin INE</span>
+                        )}
+
+                        {account.license_photo_url ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDocPreview({
+                                url: account.license_photo_url!,
+                                title: 'Licencia de Conducir Oficial',
+                                driver: account.full_name || account.username,
+                                username: account.username,
+                                unitNumber: account.unit_number,
+                                plate: account.plate,
+                                status: account.status || 'pending',
+                              })
+                            }
+                            className="px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 text-xs font-bold text-indigo-900 flex items-center gap-1 cursor-pointer shadow-2xs"
+                            title="Ver licencia de conducir en grande"
+                          >
+                            <FileText className="w-3.5 h-3.5 text-indigo-700" />
+                            <span>Licencia</span>
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-neutral-400 px-1.5">Sin Licencia</span>
+                        )}
+                      </div>
+
+                      {/* Decision buttons (Aprobar / Rechazar) */}
+                      <div className="flex items-center gap-2 pt-2 sm:pt-0 sm:border-l sm:border-neutral-200 sm:pl-3">
+                        {!isApproved && (
+                          <button
+                            type="button"
+                            disabled={statusActionLoading === account.username}
+                            onClick={() => void handleUpdateAccountStatus(account.username, 'approved')}
+                            className="flex-1 sm:flex-none px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-xs transition-all active:scale-[0.98]"
+                            title="Aprobar registro de chofer para que pueda iniciar turno"
+                          >
+                            <UserCheck className="w-3.5 h-3.5" />
+                            <span>
+                              {statusActionLoading === account.username ? 'Aprobando...' : 'Aprobar Chofer'}
+                            </span>
+                          </button>
+                        )}
+
+                        {!isRejected && (
+                          <button
+                            type="button"
+                            disabled={statusActionLoading === account.username}
+                            onClick={() => void handleUpdateAccountStatus(account.username, 'rejected')}
+                            className="flex-1 sm:flex-none px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-xs transition-all active:scale-[0.98]"
+                            title="Rechazar solicitud de chofer"
+                          >
+                            <UserX className="w-3.5 h-3.5" />
+                            <span>
+                              {statusActionLoading === account.username ? 'Rechazando...' : 'Rechazar'}
+                            </span>
+                          </button>
+                        )}
+
+                        {isApproved && account.username !== 'haroldo90' && (
+                          <button
+                            type="button"
+                            disabled={statusActionLoading === account.username}
+                            onClick={() => void handleUpdateAccountStatus(account.username, 'suspended')}
+                            className="px-2.5 py-1.5 rounded-xl border border-neutral-300 bg-white hover:bg-neutral-100 disabled:opacity-50 text-neutral-700 text-xs font-semibold flex items-center gap-1 cursor-pointer transition-all"
+                            title="Suspender temporalmente al chofer"
+                          >
+                            <Ban className="w-3.5 h-3.5 text-neutral-500" />
+                            <span>Pausar</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
-
-                  {/* Acciones para ver documentos */}
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {account.taxi_photo_url && (
-                      <button
-                        type="button"
-                        onClick={() => setDocPreview({ url: account.taxi_photo_url!, title: 'Fotografía del Taxi', driver: account.full_name })}
-                        className="px-2.5 py-1.5 rounded-lg border border-neutral-300 bg-white hover:bg-neutral-50 text-xs font-semibold text-neutral-800 flex items-center gap-1 cursor-pointer shadow-2xs"
-                      >
-                        <Car className="w-3.5 h-3.5 text-neutral-500" />
-                        <span>Ver Taxi</span>
-                      </button>
-                    )}
-
-                    {account.plate_photo_url && (
-                      <button
-                        type="button"
-                        onClick={() => setDocPreview({ url: account.plate_photo_url!, title: 'Fotografía de Placas', driver: account.full_name })}
-                        className="px-2.5 py-1.5 rounded-lg border border-neutral-300 bg-white hover:bg-neutral-50 text-xs font-semibold text-neutral-800 flex items-center gap-1 cursor-pointer shadow-2xs"
-                      >
-                        <Eye className="w-3.5 h-3.5 text-neutral-500" />
-                        <span>Ver Placas</span>
-                      </button>
-                    )}
-
-                    {account.ine_photo_url ? (
-                      <button
-                        type="button"
-                        onClick={() => setDocPreview({ url: account.ine_photo_url!, title: 'Identificación Oficial (INE)', driver: account.full_name })}
-                        className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-xs font-bold text-amber-900 flex items-center gap-1 cursor-pointer shadow-2xs"
-                      >
-                        <FileText className="w-3.5 h-3.5 text-amber-700" />
-                        <span>Ver INE</span>
-                      </button>
-                    ) : (
-                      <span className="text-[11px] text-neutral-400 px-2">Sin INE</span>
-                    )}
-
-                    {account.license_photo_url ? (
-                      <button
-                        type="button"
-                        onClick={() => setDocPreview({ url: account.license_photo_url!, title: 'Licencia de Conducir', driver: account.full_name })}
-                        className="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 text-xs font-bold text-indigo-900 flex items-center gap-1 cursor-pointer shadow-2xs"
-                      >
-                        <FileText className="w-3.5 h-3.5 text-indigo-700" />
-                        <span>Ver Licencia</span>
-                      </button>
-                    ) : (
-                      <span className="text-[11px] text-neutral-400 px-2">Sin Licencia</span>
-                    )}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>
@@ -793,52 +1181,109 @@ export const AdminFareSettingsView: React.FC<AdminFareSettingsViewProps> = ({
       {/* Lightbox para Inspeccionar Documentos Oficiales de Choferes */}
       {docPreview && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-xs p-4 animate-fade-in"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 backdrop-blur-sm p-3 sm:p-6 animate-fade-in"
           role="dialog"
           aria-modal="true"
           onClick={() => setDocPreview(null)}
         >
           <div
-            className="relative max-w-xl w-full bg-neutral-900 rounded-3xl overflow-hidden border border-neutral-700 shadow-2xl p-5 space-y-4"
+            className="relative max-w-3xl w-full bg-neutral-900 rounded-3xl overflow-hidden border border-neutral-700 shadow-2xl p-4 sm:p-6 space-y-4 max-h-[92vh] flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between text-white border-b border-neutral-800 pb-3">
-              <div>
-                <span className="text-[10px] font-mono font-bold text-amber-400 uppercase tracking-widest block">
-                  Documento Confidencial · Chofer: {docPreview.driver}
-                </span>
-                <h3 className="text-base font-bold text-white flex items-center gap-2">
-                  <FileText className="w-4 h-4 text-[#EB2026]" />
-                  <span>{docPreview.title}</span>
+            {/* Header with driver info and document title */}
+            <div className="flex items-start justify-between text-white border-b border-neutral-800 pb-3 shrink-0">
+              <div className="space-y-1 min-w-0 pr-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[10px] font-mono font-bold text-amber-400 uppercase tracking-widest block">
+                    Expediente Oficial · {docPreview.driver}
+                  </span>
+                  {docPreview.unitNumber && (
+                    <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-[#EB2026] text-white">
+                      Unidad #{docPreview.unitNumber}
+                    </span>
+                  )}
+                  {docPreview.plate && (
+                    <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-neutral-800 text-neutral-300">
+                      Placa: {docPreview.plate}
+                    </span>
+                  )}
+                  {docPreview.status === 'pending' && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                      Pendiente
+                    </span>
+                  )}
+                  {docPreview.status === 'approved' && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                      Aprobado
+                    </span>
+                  )}
+                </div>
+                <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                  <FileText className="w-5 h-5 text-[#EB2026] shrink-0" />
+                  <span className="truncate">{docPreview.title}</span>
                 </h3>
               </div>
+
               <button
                 type="button"
                 onClick={() => setDocPreview(null)}
-                className="p-1.5 rounded-full hover:bg-neutral-800 text-neutral-400 hover:text-white cursor-pointer"
-                aria-label="Cerrar"
+                className="p-2 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-400 hover:text-white cursor-pointer transition-colors shrink-0"
+                aria-label="Cerrar vista grande"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="rounded-2xl overflow-hidden bg-black max-h-[70vh] flex items-center justify-center">
+            {/* High-Resolution Document / Photo Viewer */}
+            <div className="rounded-2xl overflow-hidden bg-black flex-1 min-h-[300px] max-h-[64vh] flex items-center justify-center p-2 relative">
               <img
                 src={docPreview.url}
                 alt={docPreview.title}
-                className="max-h-[70vh] w-auto max-w-full object-contain"
+                className="max-h-[60vh] w-auto max-w-full object-contain select-none"
               />
             </div>
 
-            <div className="flex items-center justify-between text-xs text-neutral-400 pt-1">
-              <span>Expediente oficial archivado para Grupo Taxis Unidos</span>
-              <button
-                type="button"
-                onClick={() => setDocPreview(null)}
-                className="px-4 py-1.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-white font-semibold cursor-pointer"
-              >
-                Cerrar
-              </button>
+            {/* Bottom Bar: Action buttons directly within modal */}
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-neutral-400 pt-1 shrink-0">
+              <span className="hidden sm:inline">Expediente archivado en Supabase · Grupo Taxis Unidos Camargo</span>
+
+              <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+                {docPreview.username && docPreview.status !== 'approved' && (
+                  <button
+                    type="button"
+                    disabled={statusActionLoading === docPreview.username}
+                    onClick={() => {
+                      void handleUpdateAccountStatus(docPreview.username!, 'approved');
+                    }}
+                    className="flex-1 sm:flex-none px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-md transition-all active:scale-[0.98]"
+                  >
+                    <UserCheck className="w-4 h-4" />
+                    <span>Aprobar Solicitud Ahora</span>
+                  </button>
+                )}
+
+                {docPreview.username && docPreview.status !== 'rejected' && (
+                  <button
+                    type="button"
+                    disabled={statusActionLoading === docPreview.username}
+                    onClick={() => {
+                      void handleUpdateAccountStatus(docPreview.username!, 'rejected');
+                    }}
+                    className="flex-1 sm:flex-none px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-md transition-all active:scale-[0.98]"
+                  >
+                    <UserX className="w-4 h-4" />
+                    <span>Rechazar</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setDocPreview(null)}
+                  className="px-4 py-2 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-white font-semibold cursor-pointer transition-colors"
+                >
+                  Cerrar
+                </button>
+              </div>
             </div>
           </div>
         </div>
